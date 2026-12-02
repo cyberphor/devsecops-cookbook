@@ -30,3 +30,4 @@ nav:
   - "Deploy UDS Core onto a Kubernetes Cluster": recipe-23/README.md
   - "Deploy an App Using Zarf": recipe-24/README.md
   - "Using Pepr to Enforce Software Supply Chain Security": recipe-25/README.md
+  - "Using kagent": recipe-26/README.md
