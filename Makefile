@@ -5,10 +5,10 @@
 .DEFAULT_GOAL := serve
 
 # ---------------------------------------------------------
-# Start the local MkDocs server.
+# Start the local Zensical server.
 # ---------------------------------------------------------
 
 .PHONY: serve
 .SILENT: serve
 serve:
-	uvx mkdocs serve
+	uvx zensical serve

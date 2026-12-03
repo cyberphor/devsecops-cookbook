@@ -303,7 +303,7 @@ export NVM_DIR="$HOME/.nvm"
 ```
 
 ## Install Node, NPM, and NPX
-**Step 1.** Use [NVM](#install-the-node-version-manager) to install the latest copy of Node (aka Node.js), the Node Package Manager (NPM), and Node Package Executor (NPX). If you're having any issues installing the latest version of Node, NPM, or NPX, verify you have the correct certificates installed locally. 
+**Step 1.** Use [NVM](#install-nvm) to install the latest copy of Node (aka Node.js), the Node Package Manager (NPM), and Node Package Executor (NPX). If you're having any issues installing the latest version of Node, NPM, or NPX, verify you have the correct certificates installed locally.
 ```bash
 nvm install node
 ```
