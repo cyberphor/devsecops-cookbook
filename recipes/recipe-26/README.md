@@ -12,7 +12,7 @@ curl https://raw.githubusercontent.com/kagent-dev/kagent/refs/heads/main/scripts
 kagent version
 ```
 
-**Step 2.** Save a Helm values file that enables gRPC server reflection, so that guides that use grpcurl can discover the controller API.
+**Step 2.** Save a Helm values file that enables gRPC server reflection so`grpcurl` can discover the controller API.
 ```bash
 cat > kagent-values.yaml <<EOF
 config:
@@ -21,7 +21,7 @@ config:
 EOF
 ```
 
-**Step 3.** Save a CLI configuration file that points the installer at those values. kagent install does not take Helm flags of its own, so chart values reach it through this file. A relative path in valuesFiles resolves against the configuration file’s own directory.
+**Step 3.** Save a CLI configuration file that points the installer at those values. `kagent` install does not take Helm flags of its own, so chart values reach it through this file. A relative path in `valuesFiles` resolves against the configuration file’s own directory.
 ```bash
 cat > kagent-config.yaml <<EOF
 install:
@@ -35,17 +35,17 @@ EOF
 source ~/.env
 ```
 
-**Step 5.** Install kagent onto your Kubernetes cluster.
+**Step 5.** Install `kagent` onto your Kubernetes cluster.
 ```bash
 kagent --config kagent-config.yaml install --namespace kagent
 ```
 
-**Step 6.** Confirm that the kagent pods are running.
+**Step 6.** Confirm that the `kagent` pods are running.
 ```bash
 kubectl get pods -n kagent
 ```
 
-**Step 7.** Forward local port `8082` to the kagent UI service.
+**Step 7.** Forward local port `8082` to the `kagent` UI service.
 
 ```bash
 kubectl port-forward -n kagent service/kagent-ui 8082:8080
