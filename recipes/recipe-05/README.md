@@ -8,3 +8,10 @@ Text goes here.
 
 ## Cleaning Up
 Text goes here.
+
+Setup Guides
+System Design
+Application Development
+Continuous Integration
+Continuous Delivery
+Platform Engineering
