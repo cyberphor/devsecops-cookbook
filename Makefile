@@ -2,13 +2,13 @@
 # Set the default target.
 # ---------------------------------------------------------
 
-.DEFAULT_GOAL := serve
+.DEFAULT_GOAL := docs
 
 # ---------------------------------------------------------
-# Start the local Zensical server.
+# Build and serve the docs locally.
 # ---------------------------------------------------------
 
-.PHONY: serve
-.SILENT: serve
-serve:
+.PHONY: docs
+.SILENT: docs
+docs:
 	uvx zensical serve

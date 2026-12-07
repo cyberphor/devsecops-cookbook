@@ -282,6 +282,12 @@ k3d allows you to provision a multi-node k3s cluster on a single machine using D
 wget -q -O - https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | bash
 ```
 
+## Install kagent CLI
+```bash
+curl https://raw.githubusercontent.com/kagent-dev/kagent/refs/heads/main/scripts/get-kagent | bash -s -- --version v1.0.1
+kagent version
+```
+
 ## Install UDS
 ```bash
 wget -O uds https://github.com/defenseunicorns/uds-cli/releases/download/v0.35.1/uds-cli_v0.35.1_Linux_amd64 &&\

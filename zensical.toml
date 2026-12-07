@@ -7,30 +7,60 @@ node_modules/
 """
 nav = [
   { "Setup Guides" = "setup/README.md" },
-  { "Create a CI/CD pipeline in Azure DevOps using Terraform, Ansible, and BASH" = "recipe-01/README.md" },
-  { "Create a Windows 11 and Server 2022 Vagrant box using Packer" = "recipe-02/README.md" },
-  { "Create a publicly accessible Linux virtual machine in Azure using Terraform" = "recipe-03/README.md" },
-  { "Create and configure a publicly accessible Linux virtual machine in Azure using Terraform and Ansible" = "recipe-04/README.md" },
-  { "Create a Windows 11 and Server 2022 Vagrant box using Packer" = "recipe-05/README.md" },
-  { "Create and configure a publicly accessible Windows virtual machine in Azure using Terraform and Ansible" = "recipe-06/README.md" },
-  { "Deploy a containerized application to Azure Container Instances and a serverless function to Azure Functions" = "recipe-07/README.md" },
-  { "Create a Data Flow Diagram using Markdown and Mermaid" = "recipe-08/README.md" },
-  { "Deploy an OpenTelemetry Agent and OpenTelemetry Collector" = "recipe-09/README.md" },
-  { "Add observability and security to an Azure Kubernetes Service (AKS) instance using OpenTelemetry and Elastic" = "recipe-10/README.md" },
-  { "GitHub Actions Workflows" = "recipe-11/README.md" },
-  { "Tekton" = "recipe-12/README.md" },
-  { "OpenStack" = "recipe-13/README.md" },
-  { "Create and Use a Virtual Machine Template in Proxmox with Packer and Terraform" = "recipe-14/README.md" },
-  { "Create three Linux virtual machines in Azure using Terraform" = "recipe-15/README.md" },
-  { "Dashboards-as-Code Using Terraform, Azure, and Grafana" = "recipe-16/README.md" },
-  { "Terraform Templating" = "recipe-17/README.md" },
-  { "Full-Stack Application with a Content Security Policy" = "recipe-18/README.md" },
-  { "Enforce Supply Chain Security Using Attestations and Policy-as-Code" = "recipe-19/README.md" },
-  { "Deploy a Kubernetes Cluster Using KinD" = "recipe-20/README.md" },
-  { "Deploy a Kubernetes Cluster Using k3d" = "recipe-21/README.md" },
-  { "Initialize Zarf on a Kubernetes Cluster" = "recipe-22/README.md" },
-  { "Deploy UDS Core onto a Kubernetes Cluster" = "recipe-23/README.md" },
-  { "Deploy an App Using Zarf" = "recipe-24/README.md" },
-  { "Using Pepr to Enforce Software Supply Chain Security" = "recipe-25/README.md" },
-  { "Using kagent" = "recipe-26/README.md" },
+  { "System Design" = [
+    { "Create a Data Flow Diagram using Markdown and Mermaid" = "recipe-08/README.md" },
+  ] },
+  { "Application Development" = [
+    { "Full-Stack Application with a Content Security Policy" = "recipe-18/README.md" },
+    { "Deploy an OpenTelemetry Agent and OpenTelemetry Collector" = "recipe-09/README.md" },
+    { "Add observability and security to an Azure Kubernetes Service (AKS) instance using OpenTelemetry and Elastic" = "recipe-10/README.md" },
+    { "Dashboards-as-Code Using Terraform, Azure, and Grafana" = "recipe-16/README.md" },
+  ] },
+  { "Continuous Integration" = [
+    { "Create a CI/CD pipeline in Azure DevOps using Terraform, Ansible, and BASH" = "recipe-01/README.md" },
+    { "GitHub Actions Workflows" = "recipe-11/README.md" },
+    { "Tekton" = "recipe-12/README.md" },
+  ] },
+  { "Continuous Delivery" = [
+    { "Initialize Zarf on a Kubernetes Cluster" = "recipe-22/README.md" },
+    { "Deploy UDS Core onto a Kubernetes Cluster" = "recipe-23/README.md" },
+    { "Enforce Supply Chain Security Using Attestations and Policy-as-Code" = "recipe-19/README.md" },
+    { "Using Pepr to Enforce Software Supply Chain Security" = "recipe-25/README.md" },
+    { "Deploy a containerized application to Azure Container Instances and a serverless function to Azure Functions" = "recipe-07/README.md" },
+    { "Deploy an App Using Zarf" = "recipe-24/README.md" },
+  ] },
+  { "Platform Engineering" = [
+    { "Local Infrastructure" = [
+      { "Create a Windows 11 and Server 2022 Vagrant box using Packer" = "recipe-02/README.md" },
+      { "Create and Use a Virtual Machine Template in Proxmox with Packer and Terraform" = "recipe-14/README.md" },
+      { "OpenStack" = "recipe-13/README.md" },
+    ] },
+    { "Cloud Infrastructure" = [
+      { "Build an Azure VM Image with Packer" = "recipe-05/README.md" },
+      { "Create a publicly accessible Linux virtual machine in Azure using Terraform" = "recipe-03/README.md" },
+      { "Create and configure a publicly accessible Linux virtual machine in Azure using Terraform and Ansible" = "recipe-04/README.md" },
+      { "Create and configure a publicly accessible Windows virtual machine in Azure using Terraform and Ansible" = "recipe-06/README.md" },
+      { "Create three Linux virtual machines in Azure using Terraform" = "recipe-15/README.md" },
+      { "Terraform Templating" = "recipe-17/README.md" },
+    ] },
+    { "Container Orchestration" = [
+      { "Deploy a Kubernetes Cluster Using KinD" = "recipe-20/README.md" },
+      { "Deploy a Kubernetes Cluster Using k3d" = "recipe-21/README.md" },
+    ] },
+    { "Agent Orchestration" = [
+      { "Deploy kagent on k3d in WSL" = "recipe-26/README.md" },
+    ] },
+  ] },
 ]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"

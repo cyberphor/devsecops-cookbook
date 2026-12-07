@@ -1,18 +1,13 @@
-# Using kagent
+# Deploy kagent on k3d in WSL
 
 ## Ingredients
 * [Install k3d](../setup/README.md#install-k3d)  
 * [Install Helm](../setup/README.md#install-helm)
+* [Install the `kagent` CLI](../setup/README.md#install-kagent-cli)
 * [Deploy a Kubernetes Cluster Using k3d](../recipe-21/README.md)
 
 ## Recipe
-**Step 1.** Install the CLI for kagent.
-```bash
-curl https://raw.githubusercontent.com/kagent-dev/kagent/refs/heads/main/scripts/get-kagent | bash -s -- --version v1.0.1
-kagent version
-```
-
-**Step 2.** Save a Helm values file that enables gRPC server reflection so`grpcurl` can discover the controller API.
+**Step 1.** Save a Helm values file that enables gRPC server reflection so `grpcurl` can discover the controller API.
 ```bash
 cat > kagent-values.yaml <<EOF
 config:
@@ -21,7 +16,7 @@ config:
 EOF
 ```
 
-**Step 3.** Save a CLI configuration file that points the installer at those values. `kagent` install does not take Helm flags of its own, so chart values reach it through this file. A relative path in `valuesFiles` resolves against the configuration file’s own directory.
+**Step 2.** Save a CLI configuration file that points the installer at those values. `kagent` install does not take Helm flags of its own, so chart values reach it through this file. A relative path in `valuesFiles` resolves against the configuration file’s own directory.
 ```bash
 cat > kagent-config.yaml <<EOF
 install:
@@ -30,46 +25,46 @@ install:
 EOF
 ```
 
-**Step 4.** Set the `OPENAI_API_KEY` environment variable.
+**Step 3.** Set the `OPENAI_API_KEY` environment variable.
 ```bash
 source ~/.env
 ```
 
-**Step 5.** Install `kagent` onto your Kubernetes cluster.
+**Step 4.** Install `kagent` onto your Kubernetes cluster.
 ```bash
 kagent --config kagent-config.yaml install --namespace kagent
 ```
 
-**Step 6.** Confirm that the `kagent` pods are running.
+**Step 5.** Confirm that the `kagent` pods are running.
 ```bash
 kubectl get pods -n kagent
 ```
 
-**Step 7.** Forward local port `8082` to the `kagent` UI service.
+**Step 6.** Forward local port `8082` to the `kagent` UI service.
 
 ```bash
 kubectl port-forward -n kagent service/kagent-ui 8082:8080
 ```
 
-Keep the command running and open [the kagent UI](http://localhost:8082) in your browser.
+Keep the command running and open [the `kagent` UI](http://localhost:8082) in your browser.
 
 ## Troubleshooting
 
 **Rendered controller deployment has no service account**
 
-If step 5 returns `rendered controller deployment has no service account`, check the Helm version.
+If step 4 returns `rendered controller deployment has no service account`, check the Helm version.
 
 ```bash
 helm version --short
 ```
 
-Helm 4.2.3 prints registry messages before the rendered YAML. kagent reads those messages as the first YAML document and cannot find the controller's service account.
+Helm 4.2.3 prints registry messages before the rendered YAML. `kagent` reads those messages as the first YAML document and cannot find the controller's service account.
 
-Update Helm to 4.3.0 or later. Confirm the new version with `helm version --short`, then repeat step 5. [Helm 4.3.0 release notes](https://github.com/helm/helm/releases/tag/v4.3.0)
+Update Helm to 4.3.0 or later. Confirm the new version with `helm version --short`, then repeat step 4. [Helm 4.3.0 release notes](https://github.com/helm/helm/releases/tag/v4.3.0)
 
 **PodCertificate controller stays Pending**
 
-If step 5 times out during `substrate-podcert`, check the node and controller pod. These commands use the `spiritbox` cluster from recipe 21. If you gave your cluster a different name, replace `spiritbox` in the commands.
+If step 4 times out during `substrate-podcert`, check the node and controller pod. These commands use the `spiritbox` cluster from recipe 21. If you gave your cluster a different name, replace `spiritbox` in the commands.
 
 ```bash
 kubectl --context k3d-spiritbox get nodes
@@ -140,7 +135,7 @@ kubectl --context k3d-spiritbox rollout status -n podcertificate-controller-syst
   deployment/podcertificate-controller --timeout=5m
 ```
 
-When the rollout succeeds, repeat step 5.
+When the rollout succeeds, repeat step 4.
 
 ## References
-* [Install kagent](https://kagent.dev/docs/kagent/latest/setup/installation/#install-kagent)
+* [Install `kagent`](https://kagent.dev/docs/kagent/latest/setup/installation/#install-kagent)
