@@ -1,35 +1,96 @@
-# Deploy Agent Substrate and kagent as a UDS Bundle on k3d in WSL
+# Deploy kagent on k3d in WSL using UDS
 
 ## Ingredients
 
-* [Deploy UDS Core with Recipe 23](../recipe-23/README.md#recipe) through step 2.
-* Install [kubectl](../setup/README.md#install-kubectl), [Helm](../setup/README.md#install-helm) 4.3.0 or later and the [kagent CLI](../setup/README.md#install-kagent-cli) 1.0.1.
+* [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)
+* [Install kubectl](../setup/README.md#install-kubectl)
+* [Install Helm](../setup/README.md#install-helm)
+* [Install the kagent CLI](../setup/README.md#install-kagent-cli)
 
-Use a local UDS Core cluster without a previous kagent or Agent Substrate installation. The [kagent 1.0.1 installer](https://kagent.dev/docs/kagent/1.x/setup/installation/) installs Agent Substrate 1.0.0 and provisions its credentials and the kagent PostgreSQL database. This bundle uses a Zarf deployment action to run the installer. It requires internet access to pull Helm charts at deploy time. This exercise uses the default RustFS credentials and a placeholder OpenAI key. You can inspect the UI without a model key. Model calls require valid credentials.
+## Assumptions
 
-The bundle uses the network policies shipped with Agent Substrate. The UI and controller rules for kagent 0.7.11 would leave out PostgreSQL, the worker and the Substrate API. This exercise does not configure UDS single sign-on or external ingress.
+This recipe assumes the following:
+
+* You have administrative access to the `uds` cluster created in [Recipe 23](../recipe-23/README.md#recipe)
+* UDS Core is installed on the cluster
+* Neither kagent nor Agent Substrate is installed on the cluster
+* The `kagent` CLI has internet access to download Helm charts during deployment
 
 ## Recipe
 
-**Step 1.** In a fresh WSL shell, isolate the UDS context so the installation cannot accidentally target the cluster from Recipe 26. Keep the private kubeconfig outside the bundle directory.
+**Step 1.** Open a new WSL shell.
+
+**Step 2.** Define a temporary working directory.
 
 ```bash
 work=$(mktemp -d)
-kubectl config view --raw --minify --context=k3d-uds > "$work/config"
+```
+
+**Step 3.** Copy the `k3d-uds` context for the existing `uds` cluster into a temporary kubeconfig.
+
+```bash
+kubectl config view --raw --minify --flatten --context=k3d-uds > "$work/config"
+```
+
+**Step 4.** Set the `KUBECONFIG` environment variable for this shell.
+
+```bash
 export KUBECONFIG="$work/config"
+```
+
+**Step 5.** Set the target context name to `uds`.
+
+```bash
+export TARGET_CONTEXT="uds"
+```
+
+**Step 6.** Rename the context in the temporary kubeconfig.
+
+```bash
+kubectl config rename-context k3d-uds "$TARGET_CONTEXT"
+```
+
+This changes only the context name in the temporary file. Your original kubeconfig still uses `k3d-uds`.
+
+**Step 7.** Create a directory called `bundle` in the temporary working directory.
+
+```bash
 mkdir "$work/bundle"
+```
+
+**Step 8.** Change to the `bundle` directory.
+
+```bash
 cd "$work/bundle"
+```
+
+**Step 9.** Verify that your current Kubernetes context is `uds`.
+
+```bash
 kubectl config current-context
+```
+
+**Step 10.** List the certificate API resources.
+
+```bash
 kubectl api-resources --api-group=certificates.k8s.io
+```
+
+The output should include `clustertrustbundles` and `podcertificaterequests`.
+
+**Step 11.** Check for pods that have a status other than `Running` or `Completed`.
+
+```bash
 kubectl get pods -A --no-headers | grep -Ev 'Running|Completed'
 ```
 
-Expect `k3d-uds`, both `clustertrustbundles` and `podcertificaterequests`, and no failing pods. If Falco or Istio reports inotify errors, [raise the limit as in Recipe 23](../recipe-23/README.md#troubleshooting). Allow up to five minutes per retry for Istio and then the dependent pods to recover, then start again at step 1.
+You should see no output.
 
-**Step 2.** Define the UDS policy exceptions for this local cluster. Atelet and the default gVisor worker require root, extra Linux capabilities and writable host paths. The worker also requests an unconfined seccomp profile. The patterns match both the generated name prefix during mutation and the full pod name during validation. If only the full name matches, UDS sets `runAsNonRoot` and the Atelet init container fails with `CreateContainerConfigError`. Only use these exceptions on a trusted development cluster. Anyone who can create pods matching these names in these namespaces can use the same privileges.
+Atelet and the default gVisor worker require root, extra Linux capabilities and writable host paths. The worker also requests an unconfined seccomp profile. Only use these exceptions on a trusted development cluster. Anyone who can create pods matching these names in these namespaces can use the same privileges.
 
-```bash
-cat > exemptions.yaml <<'YAML'
+**Step 12.** Create a file called `exemptions.yaml` with the following content.
+
+```yaml
 apiVersion: uds.dev/v1alpha1
 kind: Exemption
 metadata:
@@ -60,13 +121,13 @@ spec:
         - RestrictVolumeTypes
         - RestrictHostPathWrite
         - RestrictSeccomp
-YAML
 ```
 
-**Step 3.** Package the images for the Zarf registry. The deployment action creates missing namespaces and copies only the registry pull credentials from the UDS policy namespace. Zarf rewrites image references even when a namespace created by Helm lacks the `private-registry` secret. A ConfigMap alone does not repair an existing namespace. If you see `FailedToRetrieveImagePullSecret`, run the loop below in the isolated shell to let an earlier installation finish before retrying. Keep credentials out of the bundle.
+The deployment action creates missing namespaces and copies the registry pull credentials from the UDS policy namespace. Keep credentials outside the bundle.
 
-```bash
-cat > zarf.yaml <<'YAML'
+**Step 13.** Create a file called `zarf.yaml` with the following content.
+
+```yaml
 kind: ZarfPackageConfig
 metadata:
   name: kagent
@@ -102,7 +163,7 @@ components:
         before:
           - cmd: |
               set -eu
-              test "$(kubectl config current-context)" = k3d-uds
+              test "$(kubectl config current-context)" = "$TARGET_CONTEXT"
               for ns in podcertificate-controller-system ate-system kagent; do
                 kubectl get namespace "$ns" >/dev/null 2>&1 || kubectl create namespace "$ns"
                 if [ -z "$(kubectl get secret private-registry -n "$ns" --ignore-not-found -o name)" ]; then
@@ -114,13 +175,15 @@ components:
                 fi
               done
               OPENAI_API_KEY=unused kagent install --namespace kagent
-YAML
 ```
 
-**Step 4.** Create and deploy the bundle. Confirm the deployment when prompted. On repeat builds with the same images, you can add `--skip-sbom` to the Zarf create command to omit regeneration of the software bills of materials. Wait for any earlier installer to exit before deploying again.
+The Zarf deployment action runs the [kagent installer](https://kagent.dev/docs/kagent/1.x/setup/installation/). The installer sets up Agent Substrate 1.0.0, creates its credentials and provisions the PostgreSQL database for kagent. This recipe uses the default RustFS credentials.
 
-```bash
-cat > uds-bundle.yaml <<'YAML'
+The bundle uses the network policies that come with Agent Substrate. The older kagent UI and controller rules omit PostgreSQL, the worker and the Agent Substrate API.
+
+**Step 14.** Create a file called `uds-bundle.yaml` with the following content.
+
+```yaml
 kind: UDSBundle
 metadata:
   name: kagent
@@ -129,31 +192,109 @@ packages:
   - name: kagent
     path: .
     ref: 1.0.1
-YAML
+```
+
+**Step 15.** Create the Zarf package.
+
+```bash
 uds zarf package create . --confirm
+```
+
+For repeat builds with the same images, you can add `--skip-sbom` to skip regeneration of the software bills of materials.
+
+**Step 16.** Create the UDS bundle.
+
+```bash
 uds create . --confirm
+```
+
+**Step 17.** Deploy the UDS bundle.
+
+```bash
 uds deploy uds-bundle-kagent-amd64-1.0.1.tar.zst
 ```
 
-**Step 5.** Check each namespace and forward the UI port. Expect the PodCertificate controller, ten running Substrate pods and five running kagent pods. The RustFS initialization job may also appear as `Completed`. The default worker pool should have one ready replica and `RESOLVED` should be `True`.
+Confirm the deployment when prompted.
+
+**Step 18.** Verify that the PodCertificate controller is running.
 
 ```bash
 kubectl get pods -n podcertificate-controller-system
+```
+
+**Step 19.** Verify that ten Agent Substrate pods are running.
+
+```bash
 kubectl get pods -n ate-system
+```
+
+The RustFS initialization job may also appear as `Completed`.
+
+**Step 20.** Verify that five kagent pods are running.
+
+```bash
 kubectl get pods -n kagent
+```
+
+**Step 21.** Verify that the default worker pool has one ready replica and `RESOLVED` is `True`.
+
+```bash
 kubectl get workerpools -n kagent
+```
+
+The bundle does not configure UDS single sign-on or external ingress. Use port forwarding to access the UI from WSL.
+
+**Step 22.** Forward local port `8082` to the kagent UI service.
+
+```bash
 kubectl port-forward -n kagent service/kagent-ui 8082:8080
 ```
 
-Open [the kagent UI](http://localhost:8082) in your browser. The agent list starts empty. Leave the terminal open while using the UI.
+**Step 23.** Open [the kagent UI](http://localhost:8082) in your browser.
+
+The agent list starts empty. You can explore the UI with the placeholder OpenAI API key in `zarf.yaml`. Model calls require a valid API key. Leave the terminal open while you use the UI.
+
+## Troubleshooting
+
+**Falco or Istio reports inotify errors**
+
+If step 11 lists failing Falco or Istio pods, check their logs for inotify errors. If you find these errors, [raise the inotify limit as described in Recipe 23](../recipe-23/README.md#troubleshooting). Allow up to five minutes per retry for Istio and its dependent pods to recover. Repeat step 11.
+
+**Atelet init container fails with `CreateContainerConfigError`**
+
+If UDS sets `runAsNonRoot` on the Atelet init container, check the Atelet name pattern in `exemptions.yaml` from step 12. The pattern must match the generated name prefix during mutation and the full pod name during validation. A pattern that matches only the full name misses the mutation step.
+
+**Kubernetes reports `FailedToRetrieveImagePullSecret`**
+
+Zarf rewrites image references even when a namespace lacks the `private-registry` Secret. Check the affected namespace for that Secret. For example, to check the `kagent` namespace, run the following command.
+
+```bash
+kubectl get secret private-registry -n kagent
+```
+
+If the Secret is missing, run only the `for ns` loop from step 13 in the same WSL shell. The loop starts with `for ns` and ends with `done` under `onDeploy.before` in `zarf.yaml`. It copies the missing registry credentials from `uds-policy-exemptions`. Wait for any active installation to finish before retrying step 17.
 
 ## Cleaning Up
 
-Press Ctrl+C to stop port forwarding. Only run these commands when you want to delete the installation, including its agents, database and Substrate resources. Run them from the bundle directory in the same shell after confirming the context is `k3d-uds`. The CLI manages the application releases separately from the Zarf package.
+These steps delete the installation, including its agents, database and Substrate resources. Run the commands from the `bundle` directory in the same shell.
+
+**Step 1.** Press Ctrl+C to stop port forwarding.
+
+**Step 2.** Verify that your current Kubernetes context is `uds`.
 
 ```bash
 kubectl config current-context
+```
+
+**Step 3.** Uninstall kagent and Agent Substrate.
+
+```bash
 kagent uninstall --namespace kagent
+```
+
+**Step 4.** Remove the UDS bundle.
+
+```bash
 uds remove uds-bundle-kagent-amd64-1.0.1.tar.zst
 ```
 

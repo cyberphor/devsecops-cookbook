@@ -49,7 +49,8 @@ nav = [
     ] },
     { "Agent Orchestration" = [
       { "Deploy kagent on k3d in WSL" = "recipe-26/README.md" },
-      { "Deploy kagent as a UDS Bundle on k3d in WSL" = "recipe-27/README.md" },
+      { "Deploy kagent on k3d in WSL using UDS" = "recipe-27/README.md" },
+      { "Declare a kagent Agent with Codex, a Custom Image and MCP Servers" = "recipe-28/README.md" },
     ] },
   ] },
 ]

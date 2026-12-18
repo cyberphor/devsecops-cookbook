@@ -1,0 +1,17 @@
+spec:
+  template:
+    spec:
+      hostAliases:
+        - ip: "REGISTRY_IP"
+          hostnames: ["deployment-registry.test"]
+      volumes:
+        - name: deployment-registry-ca
+          configMap:
+            name: deployment-registry-ca
+      containers:
+        - name: atelet
+          volumeMounts:
+            - name: deployment-registry-ca
+              mountPath: /etc/ssl/certs/deployment-registry.crt
+              subPath: ca.crt
+              readOnly: true
