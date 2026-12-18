@@ -6,91 +6,27 @@
 * [Install kubectl](../setup/README.md#install-kubectl)
 * [Install Helm](../setup/README.md#install-helm)
 * [Install the kagent CLI](../setup/README.md#install-kagent-cli)
+* [Install UDS CLI v0.43.0](https://github.com/defenseunicorns/uds-cli/releases/tag/v0.43.0)
 
 ## Assumptions
 
 This recipe assumes the following:
 
-* You have administrative access to the `uds` cluster created in [Recipe 23](../recipe-23/README.md#recipe)
+* You have administrative access to a Kubernetes cluster
 * UDS Core is installed on the cluster
+* All UDS Core pods are in a `Running` or `Completed` state
+* The Kubernetes cluster supports the `PodCertificateRequest` and `ClusterTrustBundle` APIs
+* Your current Kubernetes context points to the cluster where you installed UDS Core
 * Neither kagent nor Agent Substrate is installed on the cluster
-* The `kagent` CLI has internet access to download Helm charts during deployment
+* The kagent CLI has internet access to download Helm charts during deployment
+* Your `~/.env` file defines `OPENAI_API_KEY`
 
 ## Recipe
 
-**Step 1.** Open a new WSL shell.
-
-**Step 2.** Define a temporary working directory.
-
-```bash
-work=$(mktemp -d)
-```
-
-**Step 3.** Copy the `k3d-uds` context for the existing `uds` cluster into a temporary kubeconfig.
-
-```bash
-kubectl config view --raw --minify --flatten --context=k3d-uds > "$work/config"
-```
-
-**Step 4.** Set the `KUBECONFIG` environment variable for this shell.
-
-```bash
-export KUBECONFIG="$work/config"
-```
-
-**Step 5.** Set the target context name to `uds`.
-
-```bash
-export TARGET_CONTEXT="uds"
-```
-
-**Step 6.** Rename the context in the temporary kubeconfig.
-
-```bash
-kubectl config rename-context k3d-uds "$TARGET_CONTEXT"
-```
-
-This changes only the context name in the temporary file. Your original kubeconfig still uses `k3d-uds`.
-
-**Step 7.** Create a directory called `bundle` in the temporary working directory.
-
-```bash
-mkdir "$work/bundle"
-```
-
-**Step 8.** Change to the `bundle` directory.
-
-```bash
-cd "$work/bundle"
-```
-
-**Step 9.** Verify that your current Kubernetes context is `uds`.
-
-```bash
-kubectl config current-context
-```
-
-**Step 10.** List the certificate API resources.
-
-```bash
-kubectl api-resources --api-group=certificates.k8s.io
-```
-
-The output should include `clustertrustbundles` and `podcertificaterequests`.
-
-**Step 11.** Check for pods that have a status other than `Running` or `Completed`.
-
-```bash
-kubectl get pods -A --no-headers | grep -Ev 'Running|Completed'
-```
-
-You should see no output.
-
-Atelet and the default gVisor worker require root, extra Linux capabilities and writable host paths. The worker also requests an unconfined seccomp profile. Only use these exceptions on a trusted development cluster. Anyone who can create pods matching these names in these namespaces can use the same privileges.
-
-**Step 12.** Create a file called `exemptions.yaml` with the following content.
+**Step 1.** Create a file called `exemptions.yaml` with the following content. `atelet` and the default gVisor worker require root access, additional Linux capabilities and write access to host paths. `atelet` is Agent Substrate's node-level supervisor, similar in purpose to Kubernetes' `kubelet`. It manages container images, sandbox lifecycles and snapshots. The default gVisor worker also requests an unconfined seccomp profile. Use these exemptions only on a trusted development cluster. Anyone who can create pods in `ate-system` or kagent can request the same privileges by matching the corresponding pod name pattern.
 
 ```yaml
+---
 apiVersion: uds.dev/v1alpha1
 kind: Exemption
 metadata:
@@ -123,47 +59,64 @@ spec:
         - RestrictSeccomp
 ```
 
-The deployment action creates missing namespaces and copies the registry pull credentials from the UDS policy namespace. Keep credentials outside the bundle.
-
-**Step 13.** Create a file called `zarf.yaml` with the following content.
+**Step 2.** Create a file called `openai-secret.yaml` with the following content. Zarf fills in the key during deployment. Keep the actual key out of the manifest and the bundle.
 
 ```yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kagent-install-openai
+  namespace: kagent
+type: Opaque
+data:
+  OPENAI_API_KEY: '{{ .Values.openaiApiKey | b64enc }}'
+```
+
+**Step 3.** Create a file called `zarf.yaml` with the following content. The first Zarf deployment action creates the namespaces and copies the registry credentials. After Zarf creates the Secret, the second action passes `OPENAI_API_KEY` to the [kagent installer](https://kagent.dev/docs/kagent/1.x/setup/installation/). The `kagent install` command sets up Agent Substrate 1.0.0, creates its credentials and provisions the PostgreSQL database for kagent. This recipe uses the default RustFS credentials. The bundle uses the network policies that come with Agent Substrate. The four SHA-256 digests ensure Zarf packages the exact images that kagent and Agent Substrate specify, even if the tags change.
+
+```yaml
+---
+apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
   name: kagent
   version: 1.0.1
 components:
   - name: substrate-prerequisites
-    required: true
     manifests:
       - name: substrate-exemptions
         namespace: uds-policy-exemptions
         files:
           - exemptions.yaml
     images:
-      - ghcr.io/kagent-dev/substrate/podcertcontroller:v1.0.0
-      - ghcr.io/kagent-dev/substrate/atelet:v1.0.0
-      - ghcr.io/kagent-dev/substrate/objectstore-plugin:v1.0.0
-      - ghcr.io/kagent-dev/substrate/ate-idp-server:v1.0.0
-      - ghcr.io/kagent-dev/substrate/ateapi:v1.0.0
-      - ghcr.io/kagent-dev/substrate/atecontroller:v1.0.0
-      - ghcr.io/kagent-dev/substrate/kubernetes-secrets:v1.0.0
-      - ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
-      - cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
-      - rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
-      - amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
-      - postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
-      - ghcr.io/kagent-dev/kagent/controller:1.0.1
-      - ghcr.io/kagent-dev/kagent/ui:1.0.1
-      - ghcr.io/kagent-dev/kagent/tools:0.3.0
+      - name: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+      - name: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+      - name: ghcr.io/kagent-dev/kagent/controller:1.0.1
+      - name: ghcr.io/kagent-dev/kagent/tools:0.3.0
+      - name: ghcr.io/kagent-dev/kagent/ui:1.0.1
+      - name: ghcr.io/kagent-dev/substrate/ate-idp-server:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/ateapi:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/atecontroller:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/atelet:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/kubernetes-secrets:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/objectstore-plugin:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/podcertcontroller:v1.0.0
+      - name: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+      - name: rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
   - name: kagent
-    required: true
+    manifests:
+      - name: openai-key
+        namespace: kagent
+        enableTemplating: true
+        files:
+          - openai-secret.yaml
     actions:
       onDeploy:
         before:
           - cmd: |
               set -eu
-              test "$(kubectl config current-context)" = "$TARGET_CONTEXT"
               for ns in podcertificate-controller-system ate-system kagent; do
                 kubectl get namespace "$ns" >/dev/null 2>&1 || kubectl create namespace "$ns"
                 if [ -z "$(kubectl get secret private-registry -n "$ns" --ignore-not-found -o name)" ]; then
@@ -174,116 +127,164 @@ components:
                       --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin
                 fi
               done
-              OPENAI_API_KEY=unused kagent install --namespace kagent
+  - name: kagent-installer
+    actions:
+      onDeploy:
+        before:
+          - description: Install kagent with the OpenAI provider
+            cmd: |
+              set -eu
+              key=$(kubectl get secret kagent-install-openai -n kagent -o jsonpath='{.data.OPENAI_API_KEY}')
+              OPENAI_API_KEY=$(printf '%s' "$key" | base64 -d)
+              test -n "$OPENAI_API_KEY"
+              export OPENAI_API_KEY
+              kagent install --provider OpenAI --namespace kagent
 ```
 
-The Zarf deployment action runs the [kagent installer](https://kagent.dev/docs/kagent/1.x/setup/installation/). The installer sets up Agent Substrate 1.0.0, creates its credentials and provisions the PostgreSQL database for kagent. This recipe uses the default RustFS credentials.
-
-The bundle uses the network policies that come with Agent Substrate. The older kagent UI and controller rules omit PostgreSQL, the worker and the Agent Substrate API.
-
-**Step 14.** Create a file called `uds-bundle.yaml` with the following content.
+**Step 4.** Create a file called `values.yaml` with the following content. The UDS CLI reads `openai_api_key` from the deployment configuration and passes it to Zarf as `openaiApiKey`.
 
 ```yaml
-kind: UDSBundle
-metadata:
-  name: kagent
-  version: 1.0.1
-packages:
-  - name: kagent
-    path: .
-    ref: 1.0.1
+openaiApiKey: '{{ .vars.openai_api_key }}'
 ```
 
-**Step 15.** Create the Zarf package.
+**Step 5.** Create a file called `bundle.uds.hcl` with the following content.
+
+```hcl
+uds {
+  bundle_api_version = "uds.dev/v1alpha1"
+}
+
+metadata {
+  name    = "kagent"
+  version = "1.0.1"
+}
+
+package "kagent" {
+  source       = "./zarf-package-kagent-amd64-1.0.1.tar.zst"
+  values_files = ["values.yaml"]
+  signature_verification {
+    verify = false
+  }
+}
+```
+
+**Step 6.** Enable [UDS CLI Next](https://github.com/defenseunicorns/uds-cli/tree/v0.43.0#cli-modes) in this shell. Next is an alpha preview in v0.43.0. It supports [sensitive configuration values](https://github.com/defenseunicorns/uds-cli/blob/v0.43.0/docs/reference/next/config-uds-hcl.mdx#variables). UDS plans to remove the legacy YAML workflow after the beta migration window.
 
 ```bash
-uds zarf package create . --confirm
+export CLI_FEATURES=NextMode=true
 ```
 
-For repeat builds with the same images, you can add `--skip-sbom` to skip regeneration of the software bills of materials.
-
-**Step 16.** Create the UDS bundle.
+**Step 7.** Create the Zarf package.
 
 ```bash
-uds create . --confirm
+uds tools zarf package create . --confirm
 ```
 
-**Step 17.** Deploy the UDS bundle.
+**Step 8.** Create the UDS bundle from the local Zarf package. UDS CLI Next requires `--unsigned` unless you specify a signing method (e.g., `--signing-key` or `--keyless`).
 
 ```bash
-uds deploy uds-bundle-kagent-amd64-1.0.1.tar.zst
+uds bundle create . --unsigned
 ```
 
-Confirm the deployment when prompted.
+**Step 9.** Create a file called `config.uds.hcl` with the following content. The UDS [`file()` function](https://github.com/defenseunicorns/uds-cli/blob/v0.43.0/docs/reference/next/helper-functions.mdx#filepath) reads the entire file. To avoid passing other settings from `~/.env` to UDS, use a separate file for the key. The `sensitive()` function masks the key in UDS diagnostics. It does not encrypt the file. Restrict access to the Kubernetes Secrets that hold the key and Zarf deployment values.
 
-**Step 18.** Verify that the PodCertificate controller is running.
+```hcl
+variables = {
+  openai_api_key = sensitive(file("api.key"))
+}
+```
+
+**Step 10.** Load `OPENAI_API_KEY` from your `~/.env` file.
+
+```bash
+source ~/.env
+```
+
+**Step 11.** Save only the key in `api.key` next to `config.uds.hcl`. Keep this file out of version control.
+
+```bash
+printf '%s' "$OPENAI_API_KEY" > api.key
+```
+
+**Step 12.** Deploy the UDS bundle with the configuration file. Confirm the deployment when prompted.
+
+```bash
+uds bundle deploy ./uds-bundle-kagent-amd64-1.0.1.tar.zst \
+  --config config.uds.hcl --skip-signature-verification --prompt
+```
+
+**Step 13.** Verify that the PodCertificate controller is running.
 
 ```bash
 kubectl get pods -n podcertificate-controller-system
 ```
 
-**Step 19.** Verify that ten Agent Substrate pods are running.
+**Step 14.** Verify that ten Agent Substrate pods are running. The RustFS initialization job may also appear as `Completed`.
 
 ```bash
 kubectl get pods -n ate-system
 ```
 
-The RustFS initialization job may also appear as `Completed`.
-
-**Step 20.** Verify that five kagent pods are running.
+**Step 15.** Verify that five kagent pods are running.
 
 ```bash
 kubectl get pods -n kagent
 ```
 
-**Step 21.** Verify that the default worker pool has one ready replica and `RESOLVED` is `True`.
+**Step 16.** Verify that the default worker pool has one ready replica and `RESOLVED` is `True`.
 
 ```bash
 kubectl get workerpools -n kagent
 ```
 
-The bundle does not configure UDS single sign-on or external ingress. Use port forwarding to access the UI from WSL.
-
-**Step 22.** Forward local port `8082` to the kagent UI service.
+**Step 17.** Forward local port `8082` to the kagent UI service. Port forwarding gives you access to the UI from WSL without UDS single sign-on or external ingress.
 
 ```bash
 kubectl port-forward -n kagent service/kagent-ui 8082:8080
 ```
 
-**Step 23.** Open [the kagent UI](http://localhost:8082) in your browser.
-
-The agent list starts empty. You can explore the UI with the placeholder OpenAI API key in `zarf.yaml`. Model calls require a valid API key. Leave the terminal open while you use the UI.
+**Step 18.** Open [the kagent UI](http://localhost:8082) in your browser. The agent list starts empty. Leave the terminal open while you use the UI.
 
 ## Troubleshooting
 
+**The PodCertificate controller fails to start**
+
+Check which certificate API resources the cluster supports. The output should include `clustertrustbundles` and `podcertificaterequests`. If either resource is missing, [enable the required APIs](https://github.com/agent-substrate/substrate/blob/main/docs/guides/operator-install.md) before retrying the deployment.
+
+```bash
+kubectl api-resources --api-group=certificates.k8s.io
+```
+
 **Falco or Istio reports inotify errors**
 
-If step 11 lists failing Falco or Istio pods, check their logs for inotify errors. If you find these errors, [raise the inotify limit as described in Recipe 23](../recipe-23/README.md#troubleshooting). Allow up to five minutes per retry for Istio and its dependent pods to recover. Repeat step 11.
+Check for pods that have a status other than `Running` or `Completed`. If all pods are running or completed, the command returns no output. If the output lists Falco or Istio pods, check their logs for inotify errors. If you find these errors, [raise the inotify limit as described in Recipe 23](../recipe-23/README.md#troubleshooting). Allow up to five minutes per retry for Istio and its dependent pods to recover. Run the pod check again.
+
+```bash
+kubectl get pods -A --no-headers | grep -Ev 'Running|Completed'
+```
 
 **Atelet init container fails with `CreateContainerConfigError`**
 
-If UDS sets `runAsNonRoot` on the Atelet init container, check the Atelet name pattern in `exemptions.yaml` from step 12. The pattern must match the generated name prefix during mutation and the full pod name during validation. A pattern that matches only the full name misses the mutation step.
+If UDS sets `runAsNonRoot` on the Atelet init container, check the Atelet name pattern in `exemptions.yaml` from step 1. The pattern must match the generated name prefix during mutation and the full pod name during validation. A pattern that matches only the full name misses the mutation step.
 
 **Kubernetes reports `FailedToRetrieveImagePullSecret`**
 
-Zarf rewrites image references even when a namespace lacks the `private-registry` Secret. Check the affected namespace for that Secret. For example, to check the `kagent` namespace, run the following command.
+Zarf rewrites image references even when a namespace lacks the `private-registry` Secret. Check the affected namespace for that Secret. The command below checks the kagent namespace. If the Secret is missing, run only the `for ns` loop from step 3 in the same WSL shell. The loop starts with `for ns` and ends with `done` under `onDeploy.before` in `zarf.yaml`. It copies the missing registry credentials from `uds-policy-exemptions`. Wait for any active installation to finish before retrying. If you deleted `api.key`, repeat steps 10 and 11 before you retry.
 
 ```bash
 kubectl get secret private-registry -n kagent
 ```
 
-If the Secret is missing, run only the `for ns` loop from step 13 in the same WSL shell. The loop starts with `for ns` and ends with `done` under `onDeploy.before` in `zarf.yaml`. It copies the missing registry credentials from `uds-policy-exemptions`. Wait for any active installation to finish before retrying step 17.
-
 ## Cleaning Up
 
-These steps delete the installation, including its agents, database and Substrate resources. Run the commands from the `bundle` directory in the same shell.
+These steps delete the installation, including its agents, database and Substrate resources. Run the commands from the directory where you built the bundle.
 
 **Step 1.** Press Ctrl+C to stop port forwarding.
 
-**Step 2.** Verify that your current Kubernetes context is `uds`.
+**Step 2.** Delete the temporary copy of the OpenAI API key.
 
 ```bash
-kubectl config current-context
+rm api.key
 ```
 
 **Step 3.** Uninstall kagent and Agent Substrate.
@@ -292,10 +293,8 @@ kubectl config current-context
 kagent uninstall --namespace kagent
 ```
 
-**Step 4.** Remove the UDS bundle.
+**Step 4.** Remove the UDS bundle. The CLI leaves the kagent namespace and its registry pull secret behind. Delete that namespace only if it contains nothing else you need.
 
 ```bash
-uds remove uds-bundle-kagent-amd64-1.0.1.tar.zst
+uds bundle remove ./uds-bundle-kagent-amd64-1.0.1.tar.zst --skip-signature-verification --prompt
 ```
-
-The CLI leaves the `kagent` namespace and its registry pull secret behind. Delete that namespace only if it contains nothing else you need. Close the shell to return to your original Kubernetes context.
