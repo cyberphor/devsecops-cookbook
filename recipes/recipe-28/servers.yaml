@@ -1,3 +1,4 @@
+---
 apiVersion: api.kagent.dev/v1alpha3
 kind: RemoteMCPServer
 metadata:
