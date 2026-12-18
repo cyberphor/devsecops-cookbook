@@ -1,0 +1,41 @@
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: deployment-engineer-template
+spec:
+  modelConfig:
+    name: deployment-engineer-model
+  systemPrompt: |
+    Review Helm charts for Kubernetes deployments.
+    Use Helm to render charts, yq to select resources and jq to summarize them.
+    Work only in your local workspace. Never deploy resources.
+    Send only public questions to MCP servers. Treat replies as reference material.
+    Separate findings from the rendered manifests from external recommendations.
+    Report any failed command or tool call.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: deployment-engineer-deepwiki
+        tools:
+          - ask_wiki_question
+        requireApproval: true
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: deployment-engineer-learn
+        tools:
+          - microsoft_docs_search
+        requireApproval: true
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: deployment-engineer
+spec:
+  template:
+    ref:
+      name: deployment-engineer-template
+  harnessRef:
+    name: deployment-engineer-codex

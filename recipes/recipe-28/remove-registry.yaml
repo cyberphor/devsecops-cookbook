@@ -1,0 +1,15 @@
+---
+spec:
+  template:
+    spec:
+      hostAliases:
+        - ip: "REGISTRY_IP"
+          $patch: delete
+      volumes:
+        - name: deployment-registry-ca
+          $patch: delete
+      containers:
+        - name: atelet
+          volumeMounts:
+            - mountPath: /etc/ssl/certs/deployment-registry.crt
+              $patch: delete
