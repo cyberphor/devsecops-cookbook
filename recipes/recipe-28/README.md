@@ -17,7 +17,7 @@ The image build requires internet access. The cluster needs HTTPS access to Open
 
 Create a kagent agent called `deployment-engineer` to review a Helm chart before deployment. Codex runs Helm, yq and jq in an Agent Substrate sandbox without cluster credentials. The agent uses two Model Context Protocol (MCP) servers to look up deployment guidance.
 
-Leave the kagent UI port forward running in the first WSL shell. Open a second WSL shell for this recipe.
+Open a new WSL shell for this recipe.
 
 **Step 1.** Define a temporary working directory.
 
@@ -241,7 +241,7 @@ kubectl wait -n kagent --for=condition=Ready \
 
 ### Review a Helm Chart
 
-**Step 35.** Open the [kagent UI](http://localhost:8082).
+**Step 35.** Open the [kagent UI](https://kagent.uds.dev).
 
 **Step 36.** Start a chat with `deployment-engineer`.
 
@@ -289,7 +289,7 @@ If the worker cannot prepare the image, compare the digest in `runtime.yaml` wit
 
 ## Cleaning Up
 
-Run these commands in the second WSL shell. They leave the kagent installation in place.
+Run these commands in the WSL shell you opened for this recipe. They leave the kagent installation in place.
 
 **Step 1.** Delete the agent.
 
@@ -351,4 +351,4 @@ rm registry.key certs/ca.crt config
 
 **Step 12.** If you created an API key for this exercise, revoke it.
 
-**Step 13.** Close the second WSL shell.
+**Step 13.** Close the WSL shell you opened for this recipe.
