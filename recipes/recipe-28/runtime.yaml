@@ -18,7 +18,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: deployment-registry.test:5000/deployment-engineer@IMAGE_DIGEST
+    image: deployment-registry.test:5000/deployment-engineer@sha256:c1cba760d0533b1a6d32cf1bef3401c6b25e8ab952c6e675361df7d90a55f305
   substrate:
     workerPoolRef:
       name: kagent-default
