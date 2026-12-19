@@ -4,6 +4,8 @@ docs_dir = "recipes"
 exclude_docs = """
 node_modules/
 *.tar.zst
+recipe-28/registry.key
+recipe-28/certs/
 """
 nav = [
   { "Setup Guides" = "setup/README.md" },

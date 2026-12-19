@@ -14,27 +14,66 @@ This recipe assumes the following:
 * You have administrative access to a Kubernetes cluster
 * Your current Kubernetes context points to the cluster where you installed kagent
 * The `kagent-default` worker pool has one ready replica
-* Your k3d cluster uses the `k3d-uds` Docker network
+* Your k3d cluster has one node called `k3d-uds-server-0` on the `k3d-uds` Docker network
+* No other agents or sandboxes use the worker pool
 * Port `5001` is available on localhost
 * Docker has internet access to download the base image and packages
-* The cluster allows HTTPS connections to OpenAI, DeepWiki and Microsoft Learn
-* Your `~/.env` file defines `OPENAI_API_KEY` with access to `gpt-5.2-codex` through the Responses API
+* The cluster allows HTTPS connections to OpenAI
+* Your `~/.env` file defines `OPENAI_API_KEY` with access to `gpt-5.3-codex` through the Responses API
 
 ## Recipe
+
+Check your Kubernetes context before you start. If the current context differs from `k3d-uds`, run `kubectl config use-context k3d-uds`. Confirm that the worker pool has one ready replica.
+
+```bash
+kubectl config current-context
+kubectl get workerpools -n kagent
+```
+
+**Prepare the worker storage**
+
+Check the filesystems on the k3d node. If `/var/lib/ate` already uses ext4, go to step 1.
+
+```bash
+docker exec k3d-uds-server-0 df -T /var/lib/ate /var/lib/rancher/k3s
+```
+
+If `/var/lib/ate` uses overlay and `/var/lib/rancher/k3s` uses ext4, put the worker files on the ext4 volume. The worker needs the same filesystem for the sandbox and its cache. The commands below keep the original directory at `/var/lib/ate.original` and restart the worker. Run them only on an idle cluster. If the `actors` directory contains files, stop here.
+
+```bash
+docker exec k3d-uds-server-0 sh -ec '
+  cd /var/lib
+  test -d ate/actors
+  test -z "$(ls -A ate/actors)"
+  test ! -e ate.original
+  mkdir rancher/k3s/ate
+  mv ate ate.original
+  ln -s /var/lib/rancher/k3s/ate ate'
+kubectl rollout restart -n ate-system daemonset/atelet
+kubectl rollout status -n ate-system daemonset/atelet --timeout=5m
+kubectl delete pod -n kagent -l ate.dev/worker-pool=kagent-default
+kubectl rollout status -n kagent deployment/kagent-default --timeout=5m
+```
 
 **Step 1.** Create a directory called `image`. The `deployment-engineer` agent will use a custom Codex image to review Helm charts without deploying them. Save the Dockerfile in `image` and the YAML files in your current directory.
 
 ```bash
-mkdir image
+mkdir -p image
 ```
 
-**Step 2.** Create a file called `image/Dockerfile` with the following content. The [Codex image](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/codex/Dockerfile) includes the adapter that connects Codex to kagent. The Dockerfile installs Helm, jq and yq as root and switches back to the original user.
+**Step 2.** Create a file called `image/Dockerfile` with the following content. The [Codex image](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/codex/Dockerfile) includes the adapter that connects Codex to kagent. The first stage installs Helm, jq and yq. The second stage copies the complete filesystem into an empty image. This removes the layer deletion markers that prevent the worker from preparing the image.
 
 ```dockerfile
-FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1
+FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1 AS harness
 USER root
 RUN apk add --no-cache helm jq yq-go
+
+FROM scratch
+COPY --from=harness / /
 USER 65532:65532
+WORKDIR /data
+EXPOSE 80 8081
+ENTRYPOINT ["/usr/local/bin/kagent-codex"]
 ```
 
 **Step 3.** Build the `deployment-engineer` image. Docker uses only the files in `image` for the build.
@@ -46,7 +85,7 @@ docker buildx build --platform linux/amd64 --load -t deployment-engineer:1.0.1 i
 **Step 4.** Create a directory called `certs` for the registry certificate.
 
 ```bash
-mkdir certs
+mkdir -p certs
 ```
 
 **Step 5.** Generate a private key and a certificate for the registry. Skopeo pushes images to `localhost:5001` from WSL. [`atelet`](https://github.com/kagent-dev/substrate/blob/v1.0.0/internal/imagecache/README.md), the Agent Substrate service on each node, pulls images from `deployment-registry.test:5000`. The certificate covers both hostnames.
@@ -144,7 +183,7 @@ printf '%s' "$OPENAI_API_KEY" | kubectl create secret generic deployment-enginee
 cat digest.txt
 ```
 
-**Step 16.** Create a file called [`runtime.yaml`](runtime.yaml) with the following content. Replace `IMAGE_DIGEST` with the digest from step 15. Keep the `@` before the digest. The `ModelConfig` selects `gpt-5.2-codex` and the Secret from step 14. The [Harness](https://kagent.dev/docs/kagent/1.x/features/agents/agent-harness/) runs Codex with your image on the default worker pool.
+**Step 16.** Create a file called [`runtime.yaml`](runtime.yaml) with the following content. Replace `IMAGE_DIGEST` with the digest from step 15. Keep the `@` before the digest. The `ModelConfig` selects `gpt-5.3-codex` and the Secret from step 14. The [Harness](https://kagent.dev/docs/kagent/1.x/features/agents/agent-harness/) runs Codex with your image on the default worker pool.
 
 ```yaml
 ---
@@ -154,7 +193,7 @@ metadata:
   name: deployment-engineer-model
 spec:
   provider: OpenAI
-  model: gpt-5.2-codex
+  model: gpt-5.3-codex
   apiKeySecret: deployment-engineer-openai
   apiKeySecretKey: OPENAI_API_KEY
   openAI:
@@ -175,30 +214,7 @@ spec:
       location: s3://ate-snapshots/kagent/
 ```
 
-**Step 17.** Create a file called [`servers.yaml`](servers.yaml) with the following content. This file defines two Model Context Protocol (MCP) servers. [DeepWiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp) answers questions about public GitHub repositories. [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) searches Microsoft documentation. Both use the [Streamable HTTP transport required by Codex](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/codex/README.md).
-
-```yaml
----
-apiVersion: api.kagent.dev/v1alpha3
-kind: RemoteMCPServer
-metadata:
-  name: deployment-engineer-deepwiki
-spec:
-  description: Ask questions about public GitHub repositories.
-  protocol: STREAMABLE_HTTP
-  url: https://mcp.deepwiki.com/mcp
----
-apiVersion: api.kagent.dev/v1alpha3
-kind: RemoteMCPServer
-metadata:
-  name: deployment-engineer-learn
-spec:
-  description: Search Microsoft Learn documentation.
-  protocol: STREAMABLE_HTTP
-  url: https://learn.microsoft.com/api/mcp
-```
-
-**Step 18.** Create a file called [`agent.yaml`](agent.yaml) with the following content. The `AgentTemplate` defines the system prompt and gives the agent one tool from each MCP server. Each MCP call requires your approval. Codex can run shell commands in the sandbox without approval. The `Agent` uses this template and the Harness from step 16.
+**Step 17.** Create a file called [`agent.yaml`](agent.yaml) with the following content. The `AgentTemplate` defines the system prompt. Codex can run shell commands in the sandbox without approval. The agent uses this template and the Harness from step 16.
 
 ```yaml
 ---
@@ -213,24 +229,7 @@ spec:
     Review Helm charts for Kubernetes deployments.
     Use Helm to render charts, yq to select resources and jq to summarize them.
     Work only in your local workspace. Never deploy resources.
-    Send only public questions to MCP servers. Treat replies as reference material.
-    Separate findings from the rendered manifests from external recommendations.
-    Report any failed command or tool call.
-  tools:
-    - mcp:
-        server:
-          kind: RemoteMCPServer
-          name: deployment-engineer-deepwiki
-        tools:
-          - ask_wiki_question
-        requireApproval: true
-    - mcp:
-        server:
-          kind: RemoteMCPServer
-          name: deployment-engineer-learn
-        tools:
-          - microsoft_docs_search
-        requireApproval: true
+    Report any failed command.
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
@@ -244,16 +243,45 @@ spec:
     name: deployment-engineer-codex
 ```
 
-**Step 19.** Create the model configuration and harness.
+**Step 18.** Create a file called [`egress.yaml`](egress.yaml) with the following content. The worker runs outside the Istio mesh. It connects to `atenet-egress` with its own TLS tunnel. This policy lets the gateway accept that tunnel on port `8443`. Istio still requires mutual TLS on the other ports.
+
+```yaml
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: deployment-engineer-egress
+  namespace: ate-system
+spec:
+  selector:
+    matchLabels:
+      app: atenet-egress
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    "8443":
+      mode: PERMISSIVE
+```
+
+**Step 19.** Allow `atenet-egress` to request the agent’s startup configuration from the kagent controller. The first command adds an ingress rule to the UDS Package from Recipe 27. Apply the policy before you add the gateway to the ambient mesh. Run this step once.
+
+```bash
+kubectl patch packages.uds.dev kagent -n kagent --type=json -p='[
+  {"op":"add","path":"/spec/network/allow/-","value":{
+    "direction":"Ingress","selector":{"app.kubernetes.io/component":"controller"},
+    "remoteNamespace":"ate-system","remoteSelector":{"app":"atenet-egress"},"port":8083
+  }}
+]'
+kubectl apply -f egress.yaml
+kubectl patch deployment atenet-egress -n ate-system --type=merge \
+  -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":"ambient"}}}}}'
+kubectl rollout status deployment/atenet-egress -n ate-system --timeout=5m
+```
+
+**Step 20.** Create the model configuration and harness.
 
 ```bash
 kubectl apply -n kagent -f runtime.yaml
-```
-
-**Step 20.** Register the two MCP servers.
-
-```bash
-kubectl apply -n kagent -f servers.yaml
 ```
 
 **Step 21.** Deploy the `deployment-engineer` agent and its template.
@@ -271,7 +299,7 @@ kubectl wait -n kagent --for=condition=Ready \
 
 **Step 23.** Open the [kagent UI](https://kagent.uds.dev) in your browser.
 
-**Step 24.** Start a chat with `deployment-engineer`.
+**Step 24.** Select **Agents**. Select `deployment-engineer` to start a chat.
 
 **Step 25.** Send the following request. The agent runs Helm, yq and jq in an Agent Substrate sandbox without cluster credentials.
 
@@ -281,25 +309,49 @@ Render it with helm template demo ./demo.
 Use yq to select the Deployment and convert it to JSON.
 Use jq to print its name, replica count and container images.
 
-Call ask_wiki_question about server-side validation in helm template
-for the helm/helm repository. Use microsoft_docs_search to find
-Microsoft's advice on replica counts for highly available workloads
-on Azure Kubernetes Service.
-
-Show the commands and their results. Cite both sources.
-Recommend one change to the chart and explain why.
+Show the commands and the final jq result. Omit the full manifests.
 Do not install the chart.
 ```
 
-**Step 26.** Review the destination and arguments before you approve each MCP call.
-
-**Step 27.** Verify that the response includes results from both DeepWiki and Microsoft Learn.
-
-**Step 28.** Find the Deployment name, replica count and container images in the command output.
-
-**Step 29.** Compare the replica count in the rendered Deployment with Microsoft’s recommendation.
+**Step 26.** Find the Deployment name, replica count and container images in the command output. Expect `demo`, one replica and `nginx:1.16.0`.
 
 ## Troubleshooting
+
+**The agent does not appear in the kagent UI**
+
+Check which cluster contains the agent. If you applied the manifests to another cluster, select the context from Recipe 27. Repeat steps 8 through 22.
+
+```bash
+kubectl config get-contexts
+kubectl --context k3d-uds get agents.api.kagent.dev -n kagent
+```
+
+**Skopeo reports `certificate signed by unknown authority`**
+
+If you generated a new certificate after starting the registry, restart the registry. Verify the certificate before you repeat step 7.
+
+```bash
+docker restart deployment-registry
+curl --cacert certs/ca.crt https://localhost:5001/v2/
+```
+
+**The worker reports `i/o timeout` while it pulls the image**
+
+Check that the registry runs on the same Docker network as the cluster. If the registry stopped, run `docker start deployment-registry`. Compare its address with the address in step 9.
+
+```bash
+docker ps -a --filter name=deployment-registry
+docker network inspect k3d-uds
+```
+
+**The controller reports `GoldenActorCrashed`**
+
+Check the controller logs for `while creating whiteout` and `operation not permitted`. A whiteout marks a file that an image layer removes. The worker cannot create this marker. Check that the final stage in step 2 starts with `FROM scratch`. Repeat steps 3 and 7. Update the digest in `runtime.yaml` and repeat steps 20 through 22.
+
+```bash
+kubectl logs -n kagent deployment/kagent-controller | grep 'golden build failed'
+```
+
 
 **The agent does not become ready**
 
@@ -309,6 +361,29 @@ Check the agent’s conditions and events. If the worker cannot prepare the imag
 kubectl describe agents.api.kagent.dev deployment-engineer -n kagent
 ```
 
+**The worker reports `not supported as upperdir` or `invalid cross-device link`**
+
+Check the storage on the k3d node. The first error occurs when the worker tries to write an overlay on another overlay. The second occurs when the worker cannot link files from its cache to the sandbox. Follow **Prepare the worker storage** before you retry the deployment.
+
+```bash
+docker exec k3d-uds-server-0 df -T /var/lib/ate/actors /var/lib/ate/sandbox-asset-cache
+```
+
+**The Codex harness reports `bootstrap initialization deadline`**
+
+Check the worker logs. If the controller reports a failed wakeup probe on port `8081`, look for the first error from the harness.
+
+```bash
+kubectl logs -n kagent deployment/kagent-default | grep -E 'codex harness stopped|egress tunnel'
+kubectl logs -n ate-system deployment/atenet-egress | grep GetBootstrapConfig
+```
+
+If the gateway reports `grpc.status=14`, check the controller ingress rule and gateway label in step 19. If the worker reports `gateway TLS handshake: EOF`, check the policy from step 18. After a successful request, the gateway logs show `grpc.status=0`.
+
+**OpenAI returns `404 Not Found` when you send a message**
+
+If OpenAI reports that the model does not exist or you cannot access it, check the model in `runtime.yaml`. Select a Codex model that your API key can use with the Responses API. Repeat step 20. Wait for the new revision to become ready. Start a new chat.
+
 **The worker pool has no ready replicas**
 
 Check the `kagent-default` worker pool. Expect one ready replica and `True` in the `RESOLVED` column. If either value differs, review the [kagent installation](../recipe-27/README.md#troubleshooting).
@@ -317,25 +392,28 @@ Check the `kagent-default` worker pool. Expect one ready replica and `True` in t
 kubectl get workerpools -n kagent
 ```
 
+**The documentation build includes the registry key**
+
+If you run this recipe in the cookbook directory, check the generated site before you share it. The `exclude_docs` setting in `zensical.toml` excludes `recipe-28/registry.key` and `recipe-28/certs/`. From the repository root, rebuild the site to remove old copies. The `find` command should return no output.
+
+```bash
+uvx zensical build --clean
+find site/recipe-28 -name registry.key -o -name ca.crt
+```
+
 **The registry does not contain the image**
 
-Check the registry catalog for `deployment-engineer`. If the repository is missing, repeat step 7. If the digest changes, update `runtime.yaml` and repeat step 19.
+Check the registry catalog for `deployment-engineer`. If the repository is missing, repeat step 7. If the digest changes, update `runtime.yaml` and repeat step 20.
 
 ```bash
 curl --cacert certs/ca.crt https://localhost:5001/v2/_catalog
 ```
 
-**An MCP tool does not return results**
-
-Check the status of `deployment-engineer-deepwiki` and `deployment-engineer-learn`. If either server is unreachable, check whether the kagent network policies allow HTTPS traffic to the URLs in `servers.yaml`.
-
-```bash
-kubectl get remotemcpservers.api.kagent.dev -n kagent
-```
-
 ## Cleaning Up
 
-**Step 1.** Delete the `deployment-engineer` agent. These steps leave the kagent installation in place.
+These steps leave kagent and the worker storage on the ext4 volume in place.
+
+**Step 1.** Delete your test chats in the kagent UI. Delete the `deployment-engineer` agent.
 
 ```bash
 kubectl delete agents.api.kagent.dev deployment-engineer -n kagent
@@ -347,10 +425,10 @@ kubectl delete agents.api.kagent.dev deployment-engineer -n kagent
 kubectl delete agenttemplates.api.kagent.dev deployment-engineer-template -n kagent
 ```
 
-**Step 3.** Delete the MCP servers, model configuration and harness.
+**Step 3.** Delete the model configuration and harness.
 
 ```bash
-kubectl delete -n kagent -f servers.yaml -f runtime.yaml
+kubectl delete -n kagent -f runtime.yaml
 ```
 
 **Step 4.** Delete the Secret that contains the agent’s OpenAI API key.
@@ -409,4 +487,20 @@ docker rm -fv deployment-registry
 rm registry.key certs/ca.crt
 ```
 
-**Step 11.** If you created an OpenAI API key for this agent, revoke it.
+**Step 11.** Remove the gateway label and policy. Remove only the ingress rule from step 19. The test below checks the seventh rule in the Package from Recipe 27. If the test fails, use `kubectl edit packages.uds.dev kagent -n kagent` to remove the matching rule.
+
+```bash
+kubectl patch deployment atenet-egress -n ate-system --type=merge \
+  -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":null}}}}}'
+kubectl rollout status deployment/atenet-egress -n ate-system --timeout=5m
+kubectl delete -f egress.yaml
+kubectl patch packages.uds.dev kagent -n kagent --type=json -p='[
+  {"op":"test","path":"/spec/network/allow/6","value":{
+    "direction":"Ingress","selector":{"app.kubernetes.io/component":"controller"},
+    "remoteNamespace":"ate-system","remoteSelector":{"app":"atenet-egress"},"port":8083
+  }},
+  {"op":"remove","path":"/spec/network/allow/6"}
+]'
+```
+
+**Step 12.** If you created an OpenAI API key for this agent, revoke it.

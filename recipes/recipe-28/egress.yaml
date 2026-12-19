@@ -1,0 +1,15 @@
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: deployment-engineer-egress
+  namespace: ate-system
+spec:
+  selector:
+    matchLabels:
+      app: atenet-egress
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    "8443":
+      mode: PERMISSIVE

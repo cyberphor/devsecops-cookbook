@@ -5,7 +5,7 @@ metadata:
   name: deployment-engineer-model
 spec:
   provider: OpenAI
-  model: gpt-5.2-codex
+  model: gpt-5.3-codex
   apiKeySecret: deployment-engineer-openai
   apiKeySecretKey: OPENAI_API_KEY
   openAI:
@@ -18,7 +18,7 @@ metadata:
 spec:
   codex: {}
   workload:
-    image: deployment-registry.test:5000/deployment-engineer@sha256:c1cba760d0533b1a6d32cf1bef3401c6b25e8ab952c6e675361df7d90a55f305
+    image: deployment-registry.test:5000/deployment-engineer@sha256:7c6efca3f0f2bcfc926cda6531222137e2ee741e0b69e6b91567c3cd4601c68a
   substrate:
     workerPoolRef:
       name: kagent-default
