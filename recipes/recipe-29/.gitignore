@@ -1,0 +1,4 @@
+digest.txt
+repository.txt
+uds-bundle-*.tar.zst
+zarf-package-*.tar.zst

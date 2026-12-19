@@ -3,7 +3,7 @@ spec:
   template:
     spec:
       hostAliases:
-        - ip: "172.18.0.4"
+        - ip: "REGISTRY_IP"
           hostnames: ["deployment-registry.test"]
       volumes:
         - name: deployment-registry-ca

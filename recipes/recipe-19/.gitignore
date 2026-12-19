@@ -1,5 +1,5 @@
-*.json
-*.key
-*.pub
-*.crt
-*.zst
+certs/
+registry.key
+digest.txt
+sample-image/
+sample-pull/

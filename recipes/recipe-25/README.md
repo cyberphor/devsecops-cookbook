@@ -1,228 +1,519 @@
-# Using Pepr to Enforce Software Supply Chain Security
+# Enforce Supply Chain Security Using Attestations and Policy-as-Code
 
 ## Ingredients
-* [Install k3d](../setup/README.md#install-k3d)  
-* [Install UDS](../setup/README.md#install-uds)  
-* [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md#recipe)  
-* [Install Node, NPM, and NPX](../setup/README.md#install-node-npm-and-npx)
+* [Deploy a Local Container Registry Using Docker](../recipe-19/README.md)
+* [Deploy a Kubernetes Cluster Using KinD](../recipe-20/README.md)
+* [Install Syft](../setup/README.md#install-syft)
+* [Install Grype](../setup/README.md#install-grype)
+* [Install Go](../setup/README.md#install-go)
+* [Install Vexctl](../setup/README.md#install-vexctl)
+* [Install Cosign](../setup/README.md#install-cosign)
+* [Install Docker](../setup/README.md#install-docker)
+* [Install Kubectl](../setup/README.md#install-kubectl)
+* [Install KinD](../setup/README.md#install-kind)
+* [Install Helm](../setup/README.md#install-helm)
+* [Install Kyverno](../setup/README.md#install-kyverno)
 
 ## Recipe
-**Step 1.** Use NPX and the `pepr` tool to create a Pepr module. In layman's terms, a Pepr module is a self-contained TypeScript project. In the context of Pepr, a Pepr module is a collection of "capabilities." NOTE: the `pepr` tool will also initialize your TypeScript project as a Git repository.
+### Configure the Registry and Cluster
+
+**Step 1.** Set the registry and cluster names from Recipes 19 and 20. Run the commands from the `recipe-25` directory.
+
 ```bash
-npx pepr init
+export REGISTRY_NAME="deployment-registry"
+export REGISTRY_PORT="5001"
+export REGISTRY_CERT="../recipe-19/certs/ca.crt"
+export CLUSTER_NAME="demo-cluster"
+export COSIGN_PASSWORD="demo"
 ```
 
-If you haven't installed the `pepr` tool before, NPX will prompt you for permission before installing and then running it.
-```
-Need to install the following packages:
-pepr@2.0.0
-Ok to proceed? (y)
-```
+**Step 2.** Add the registry certificate to the local CA store for Docker and Cosign.
 
-When prompted, press enter values similar to below. 
-```
-✔ Enter a name for the new Pepr module. This will create a new directory based on the name.
- … attestations
-✔ (Recommended) Enter a description for the new Pepr module.
- … Block pod creation requests that don't have container attestations.
-✔ How do you want Pepr to handle errors encountered during K8s operations?
- … Reject the operation
-✔ Enter a unique identifier for the new Pepr module.
- … 1
-```
-
-**Step 2.** Change directories to the Pepr module you just created. The main entrypoint to the Pepr module is the `pepr.ts` file.
 ```bash
-cd attestations
+sudo cp "$REGISTRY_CERT" /usr/local/share/ca-certificates/deployment-registry.crt
+sudo update-ca-certificates
 ```
 
-**Step 3.** Replace the content of the `pepr.ts` file located in the root of your Pepr module with the code below.
-```ts
-import { PeprModule } from "pepr";
-import cfg from "./package.json";
-import { Attestations } from "./capabilities/attestations";
-
-new PeprModule(cfg, [
-  Attestations,
-]);
-``` 
-
-**Step 4.** Create a file called `attestations.ts` in the `capabilities` folder and add the content below to it.
-```ts
-import {
-  Capability,
-  a,
-} from "pepr";
-
-export const Attestations = new Capability({
-  name: "attestations",
-  description: "Block pod creation requests that don't have container attestations.",
-  namespaces: [],
-});
-
-const { When } = Attestations;
-
-When(a.Namespace)
-  .IsCreated()
-  .Mutate(ns => ns.RemoveLabel("remove-me"));
-```
-
-**Step 5.** Run the command below to deploy your Pepr module onto your Kubernetes cluster.
+**Step 3.** Copy the registry certificate to each KinD node.
 ```bash
-npx pepr deploy
+docker cp "$REGISTRY_CERT" ${CLUSTER_NAME}-control-plane:/usr/local/share/ca-certificates/${REGISTRY_NAME}.crt
+docker cp "$REGISTRY_CERT" ${CLUSTER_NAME}-worker:/usr/local/share/ca-certificates/${REGISTRY_NAME}.crt
+docker cp "$REGISTRY_CERT" ${CLUSTER_NAME}-worker2:/usr/local/share/ca-certificates/${REGISTRY_NAME}.crt
 ```
 
-**Step 6.** Change directories to your previous working directory.
+**Step 4.** Update the CA store on each of the nodes in your Kubernetes cluster.
 ```bash
-cd ..
+docker exec ${CLUSTER_NAME}-control-plane update-ca-certificates
+docker exec ${CLUSTER_NAME}-worker update-ca-certificates
+docker exec ${CLUSTER_NAME}-worker2 update-ca-certificates
 ```
 
-**Step 7.** Create a file called `sonic-k8s-manifest.yaml` and add the content below to it.
+**Step 5.** Connect the registry to the `kind` network. The alias matches the hostname in [`app.yaml`](app.yaml) and the certificate from Recipe 19.
+
+```bash
+docker network connect --alias demo-registry kind "$REGISTRY_NAME"
+```
+
+### Install Kyverno on the Kubernetes Cluster
+**Step 1.** Add the URL for the Kyverno Helm chart repo to your local Helm configuration.
+```bash
+helm repo add kyverno https://kyverno.github.io/kyverno/
+helm repo update
+```
+
+**Step 2.** Either use the provided `kyverno-values.yaml` file or recreate it. If you recreate it, make sure the content below is in the file. This will ensure the `ca-certificates.crt` file of the node each Kyverno pod is running on is mounted as a file volume.
 ```yaml
-# sonic-k8s-manifest.yaml
-
 ---
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  namespace: sonic
-  name: sonic
-  labels:
-    app.kubernetes.io/component: frontend
-    remove-me: please
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/component: frontend
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/component: frontend
-    spec:
-      containers:
-        - name: frontend
-          image: dazdaz/sonic:latest
-          imagePullPolicy: Always
-          ports:
-            - containerPort: 8080
-
----
-apiVersion: v1
-kind: Service
-metadata:
-  namespace: sonic
-  name: frontend
-  labels:
-    app.kubernetes.io/component: frontend
-spec:
-  type: ClusterIP
-  selector:
-    app.kubernetes.io/component: frontend
-  ports:
-    - port: 8080
-
+global:
+  caCertificates:
+    volume:
+      hostPath:
+        path: /etc/ssl/certs/ca-certificates.crt
+        type: File
 ```
 
-**Step 8.** Create a file called `sonic-uds-package.yaml` and add the content below to it.
-```yaml
-# sonic-uds-package.yaml
-
----
-apiVersion: uds.dev/v1alpha1
-kind: Package
-metadata:
-  namespace: sonic
-  name: sonic
-spec:
-  network:
-    expose:    
-      - service: frontend
-        selector:
-          app.kubernetes.io/component: frontend
-        host: sonic
-        port: 8080
-  sso:
-    - name: Sonic
-      clientId: sonic
-      redirectUris:
-        - https://sonic.uds.dev/login
-      enableAuthserviceSelector:
-        app.kubernetes.io/component: frontend
-
-```
-
-**Step 9.** Create a file called `zarf.yaml` and add the content below to it.
-```yaml
-# zarf.yaml
-
----
-kind: ZarfPackageConfig
-metadata:
-  name: sonic
-  version: 0.1.0
-  annotations:
-    dev.uds.title: Sonic
-components:
-  - name: sonic-container-image
-    required: true
-    images:
-      - docker.io/dazdaz/sonic:latest
-  - name: sonic-k8s-manifest
-    required: true
-    manifests:
-      - name: sonic-k8s-manifest
-        namespace: sonic
-        files:
-          - sonic-k8s-manifest.yaml
-  - name: sonic-uds-manifest
-    required: true
-    manifests:
-      - name: sonic-uds-manifest
-        namespace: sonic
-        files:
-          - sonic-uds-package.yaml
-
-```
-
-**Step 10.** Create a file called `Makefile` and add the content below to it. NOTE: this specific Makefile has hardcoded values for the Zarf package, name, architecture, and version.  
-```makefile
-# ---------------------------------------------------------
-# Set the default target.
-# ---------------------------------------------------------
-
-.DEFAULT_GOAL := create-and-deploy
-
-# ---------------------------------------------------------
-# Create and deploy the Zarf package.
-# ---------------------------------------------------------
-
-.PHONY: create-and-deploy
-.SILENT: create-and-deploy
-
-create-and-deploy: remove
-	uds zarf package create --confirm &&\
-	uds zarf package deploy zarf-package-sonic-amd64-0.1.0.tar.zst --confirm
-
-# ---------------------------------------------------------
-# Remove the Zarf package.
-# ---------------------------------------------------------
-
-.PHONY: remove
-.SILENT: remove
-
-remove: 
-	uds zarf package remove sonic --confirm || true
-	uds zarf tools kubectl delete namespace sonic || true
-```
-
-**Step 11.** Create and deploy your Zarf package.
+**Step 3.** Install Kyverno on the Kubernetes cluster.
 ```bash
-Make
+helm install kyverno kyverno/kyverno \
+  --create-namespace \
+  -n kyverno \
+  -f kyverno-values.yaml
 ```
+
+**Step 4.** Wait for the Kyverno pods to start.
+```bash
+kubectl -n kyverno get pods
+```
+
+You should eventually see output similar to below.
+```
+NAME                                            READY   STATUS    RESTARTS   AGE
+kyverno-admission-controller-5f9fb8dcb8-zg57j   1/1     Running   0          41s
+kyverno-background-controller-79b78db6b-w7dq2   1/1     Running   0          41s
+kyverno-cleanup-controller-6bcc48b5-k4c2k       1/1     Running   0          41s
+kyverno-reports-controller-5dbc78665-t9ksf      1/1     Running   0          41s
+```
+
+### Create a Key Pair for `cosign`
+**Step 1.** Create another public and private key pair albeit for `cosign` to use.
+```bash
+cosign generate-key-pair
+```
+
+**Step 2.** Replace the public key in the provided Kyverno policy with the one generated in the previous step.
+
+### Create and Apply a Kyverno Policy
+**Step 1.** Add the contents of `cosign.pub` to `kyverno-policy.yaml` and then, apply a Kyverno policy to the Kubernetes cluster.
+```bash
+kubectl apply -f kyverno-policy.yaml
+```
+
+The output should be similar to below.
+```
+clusterpolicy.kyverno.io/check-images created
+```
+
+### Pull, Tag, and Push a Container Image to the Container Registry
+**Step 1.** Pull a container image.
+```bash
+docker pull vulnerables/web-dvwa:latest
+```
+
+The output should be similar to below.
+```
+latest: Pulling from vulnerables/web-dvwa
+eb05d18be401: Pull complete
+b3d64a33242d: Pull complete
+e9968e5981d2: Pull complete
+2cd72dba8257: Pull complete
+6cff5f35147f: Pull complete
+098cffd43466: Pull complete
+3e17c6eae66c: Pull complete
+0c57df616dbf: Pull complete
+Digest: sha256:dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7
+Status: Downloaded newer image for vulnerables/web-dvwa:latest
+docker.io/vulnerables/web-dvwa:latest
+```
+
+**Step 2.** Tag the container image.
+```bash
+docker tag vulnerables/web-dvwa:latest localhost:${REGISTRY_PORT}/web-dvwa:latest
+```
+
+**Step 3.** Push the container image to your container registry.
+```bash
+docker push localhost:${REGISTRY_PORT}/web-dvwa:latest
+```
+
+You should get output similar to below.
+```
+The push refers to repository [localhost:5001/web-dvwa]
+deeea3c4d56f: Pushed
+585e40f29c46: Pushed
+73e92d5f2a6c: Pushed
+9713610e6ec4: Pushed
+acf8abb873ce: Pushed
+97a1040801c3: Pushed
+80f9a8427b18: Pushed
+a75caa09eb1f: Pushed
+latest: digest: sha256:dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7 size: 1997
+```
+
+**Step 4.** Query your container registry to confirm your container image has been uploaded.
+```bash
+curl https://localhost:${REGISTRY_PORT}/v2/_catalog
+```
+
+You should get output similar to below.
+```json
+{"repositories":["alpine","web-dvwa"]}
+```
+
+**Step 5.** Save the digest of the container image to an environment variable called `DIGEST`.
+```bash
+export DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' localhost:${REGISTRY_PORT}/web-dvwa:latest | cut -d":" -f2)
+```
+
+To look at the digest, run the command below.
+```bash
+echo $DIGEST
+```
+
+The output should look similar to below.
+```
+dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7
+```
+
+### Create an SBOM
+**Step 1.** Create an SBOM for the container image using `syft`.
+```bash
+syft localhost:${REGISTRY_PORT}/web-dvwa:latest -o json=sbom.json
+```
+
+You should get output similar to below.
+```
+ ✔ Loaded image                                                                                    localhost:5001/web-dvwa:latest
+ ✔ Parsed image                                           sha256:ab0d83586b6e8799bb549ab91914402e47e3bcc7eea0c5cdf43755d56150cc6a
+ ✔ Cataloged contents                                            738614d5cf55eef7c055a83881c558b6fc9188c6da94956da63132c04afff180
+   ├── ✔ Packages                        [221 packages]
+   ├── ✔ Executables                     [1,132 executables]
+   ├── ✔ File metadata                   [9,458 locations]
+   └── ✔ File digests                    [9,458 files]
+A newer version of syft is available for download: 1.42.1 (installed version is 1.41.1)
+```
+
+### Scan the SBOM
+**Step 1.** Scan the SBOM for Common Vulnerabilities and Exposures (CVEs) using `grype`.
+```bash
+grype sbom.json -o json=raw-scan.json
+```
+
+You should get output similar to below. Note the number of vulnerability matches (2097 in total).
+```
+ ✔ Vulnerability DB                [updated]
+ ✔ Scanned for vulnerabilities     [2097 vulnerability matches]
+   ├── by severity: 327 critical, 760 high, 700 medium, 99 low, 210 negligible (1 unknown)
+   └── by status:   1362 fixed, 735 not-fixed, 0 ignored
+```
+
+**Step 2.** Review the CVEs reported by `grype` using `jq`.
+```bash
+cat raw-scan.json | jq '.vulnerabilities'
+```
+
+### Create a VEX Document and Rescan the SBOM
+**Step 1.** Pick a component and a CVE (e.g., `CVE-2019-11043`) Grype associated with it that you want to suppress. Then, run Grype again, but pipe its output to `jq` to get the Package URL its using for the component you want to suppress.
+```bash
+grype sbom.json -o json | jq -r '.matches[] | select(.vulnerability.id=="CVE-2019-11043") | .artifact.purl'
+```
+
+You should get output similar to below.
+```
+ ✔ Scanned for vulnerabilities     [2097 vulnerability matches]
+   ├── by severity: 327 critical, 760 high, 700 medium, 99 low, 210 negligible (1 unknown)
+   └── by status:   1362 fixed, 735 not-fixed, 0 ignored
+pkg:deb/debian/libapache2-mod-php7.0@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0@7.0.30-0%2Bdeb9u1?arch=all&distro=debian-9
+pkg:deb/debian/php7.0-cli@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-common@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-gd@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-json@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-mysql@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-opcache@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-pgsql@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-readline@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+pkg:deb/debian/php7.0-xml@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0
+```
+
+**Step 2.** Create a VEX document using your product PURL, component PURL, and CVE. For products that are containers, the PURL format is `pkg:oci/<image-name>@sha256%<image-digest>?tag=<tag>`. For example, the product PURL for the `latest` tag of the `web-dvwa` container image is `pkg:oci/web-dvwa@sha256:${DIGEST}`.
+```bash
+vexctl create \
+  --product="pkg:oci/web-dvwa@sha256:${DIGEST}" \
+  --subcomponents="pkg:deb/debian/libapache2-mod-php7.0@7.0.30-0%2Bdeb9u1?arch=amd64&distro=debian-9&upstream=php7.0" \
+  --vuln="CVE-2019-11043" \
+  --status="not_affected" \
+  --justification="vulnerable_code_not_in_execute_path" \
+  --file="vex.json" \
+  --author="victor@deathlabs.io"
+```
+
+You should get output similar to below.
+```
+> VEX document written to vex.json
+```
+
+**Step 3.** Using the VEX document as additional input, scan the SBOM again to verify the CVE gets suppressed.
+```bash
+grype sbom.json --vex=vex.json -o json=updated-scan.json
+```
+
+You should get output similar to below. As you will see, the number of vulnerability matches went down from 2097 to 2096.
+```
+ ✔ Scanned for vulnerabilities     [2096 vulnerability matches]
+   ├── by severity: 327 critical, 760 high, 700 medium, 99 low, 210 negligible (1 unknown)
+```
+
+**Step 4.** Append the metadata below to the `updated-scan.json` file created in the previous step and save it as `scan.json` to ensure the specific attestation follows the vulnerability attestation specification maintained by [`sigstore`](https://github.com/sigstore/cosign/blob/main/specs/COSIGN_VULN_ATTESTATION_SPEC.md).
+```bash
+jq '{
+  "invocation": {
+    "parameters": [],
+    "uri": "https://github.com/anchore/grype",
+    "event_id": "",
+    "builder.id": ""
+  },
+  "scanner": {
+    "uri": "pkg:github/anchore/grype@v0.107.0",
+    "version": .descriptor.version,
+    "db": {
+      "uri": "",
+      "version": .descriptor.db.built
+    },
+    "result": .
+  },
+  "metadata": {
+    "scanStartedOn": .descriptor.timestamp,
+    "scanFinishedOn": .descriptor.timestamp
+  }
+}' updated-scan.json > scan.json
+```
+
+### Create Attestations that Link the SBOM and Scan to the Container Image
+**Step 1.** Sign the container image.
+```bash
+cosign sign \
+  --key cosign.key \
+  -y \
+  localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+**Step 2.** Use `cosign` to create an attestation in the container registry that links the SBOM (e.g., `sbom.json`) to the container.image.
+```bash
+cosign attest \
+  --key cosign.key \
+  --type cyclonedx \
+  --predicate sbom.json \
+  -y \
+  localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+You should get output similar to below.
+```
+Using payload from: sbom.json
+
+    The sigstore service, hosted by sigstore a Series of LF Projects, LLC, is provided pursuant to the Hosted Project Tools Terms of Use, available at https://lfprojects.org/policies/hosted-project-tools-terms-of-use/.
+    Note that if your submission includes personal data associated with this signed artifact, it will be part of an immutable record.
+    This may include the email address associated with the account with which you authenticate your contractual Agreement.
+    This information will be used for signing this artifact and will be stored in public transparency logs and cannot be removed later, and is subject to the Immutable Record notice at https://lfprojects.org/policies/hosted-project-tools-immutable-records/.
+
+By typing 'y', you attest that (1) you are not submitting the personal data of any other person; and (2) you understand and agree to the statement and the Agreement terms at the URLs listed above.
+tlog entry created with index: 953290970
+```
+
+**Step 3.**  Use `cosign` to create an attestation in the container registry that links the CVE scan (e.g., `scan.json`) to the container.
+```bash
+cosign attest \
+  --key cosign.key \
+  --type vuln \
+  --predicate scan.json \
+  -y \
+  localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+**Step 4.** Confirm the attestations exist for the container image in the container registry.
+```bash
+cosign tree localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+You should get output similar to below.
+```
+📦 Supply Chain Security Related artifacts for an image: localhost:5001/web-dvwa@sha256:dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7
+└── 🔐 Signatures for an image tag: localhost:5001/web-dvwa:sha256-dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7.sig
+   └── 🍒 sha256:8ede596696d9d6834284b8346a90658761707831e4922bee36eef35af9fa30cd
+└── 💾 Attestations for an image tag: localhost:5001/web-dvwa:sha256-dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7.att
+   ├── 🍒 sha256:0284de1ad7f58f3f22d179b225710e1956f017d216b9e3b02b013da961472736
+   └── 🍒 sha256:0e016e70798e317fdeeab768f24d65c6f87405b0c05344a42f574ab31ed7dab3
+```
+
+**Step 4.** Verify the SBOM attestation using the public key (`cosign.pub`) created earlier.
+```bash
+cosign verify-attestation \
+  --key cosign.pub \
+  --type cyclonedx \
+  localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+**Step 5.** Verify the CVE scan attestation using the public key (`cosign.pub`) created earlier.
+```bash
+cosign verify-attestation \
+  --key cosign.pub \
+  --type vuln \
+  localhost:${REGISTRY_PORT}/web-dvwa@sha256:${DIGEST}
+```
+
+Kyverno will perform the same verifications when an attempt to deploy the container image is made.
+
+### Deploy the Container Image onto the Kubernetes Cluster
+**Step 1.** Try to deploy a workload on your Kubernetes cluster that uses your container image.
+```bash
+kubectl apply -f app.yaml
+```
+
+The output should be similiar to below.
+```
+Error from server: error when creating "app.yaml": admission webhook "ivpol.validate.kyverno.svc-fail" denied the request: Policy check-images failed: Images with greater than or equal to 325 critical CVEs are prohibited.
+```
+
+**Step 2.** Modify the provided `kyverno-policy.yml` so it accepts more risk (i.e., set it to something greater than 325 critical CVEs). Then, apply the Kyverno policy update.
+```bash
+kubectl apply -f kyverno-policy.yaml
+```
+
+The output should be similiar to below.
+```
+imagevalidatingpolicy.policies.kyverno.io/check-images configured
+```
+
+**Step 3.** Deploy a workload on your Kubernetes cluster that uses your container image.
+```bash
+kubectl apply -f app.yaml
+```
+
+The output should be similiar to below.
+```
+pod/demo-pod created
+service/demo-service created
+```
+
+**Step 4.** Check on the health of the workload using the command below.
+```bash
+kubectl describe pod demo-pod
+```
+
+The output should be similiar to below.
+```
+Name:             demo-pod
+Namespace:        default
+Priority:         0
+Service Account:  default
+Node:             demo-cluster-worker2/172.18.0.4
+Start Time:       Tue, 03 Mar 2026 21:32:01 -0500
+Labels:           app=dvwa
+Annotations:      kyverno.io/image-verification-outcomes:
+                    {"check-images":{"name":"check-images","ruleType":"ImageVerify","message":"success","status":"pass"}}
+Status:           Running
+IP:               10.244.1.6
+IPs:
+  IP:  10.244.1.6
+Containers:
+  dvwa:
+    Container ID:   containerd://894f57e33bfe8405618614f9e26367abd84058efdff98a14fa737a35756d7560
+    Image:          demo-registry:5000/web-dvwa:latest
+    Image ID:       demo-registry:5000/web-dvwa@sha256:dae203fe11646a86937bf04db0079adef295f426da68a92b40e3b181f337daa7
+    Port:           <none>
+    Host Port:      <none>
+    State:          Running
+      Started:      Tue, 03 Mar 2026 21:32:02 -0500
+    Ready:          True
+    Restart Count:  0
+    Environment:    <none>
+    Mounts:
+      /var/run/secrets/kubernetes.io/serviceaccount from kube-api-access-5tsx2 (ro)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   True
+  Initialized                 True
+  Ready                       True
+  ContainersReady             True
+  PodScheduled                True
+Volumes:
+  kube-api-access-5tsx2:
+    Type:                    Projected (a volume that contains injected data from multiple sources)
+    TokenExpirationSeconds:  3607
+    ConfigMapName:           kube-root-ca.crt
+    Optional:                false
+    DownwardAPI:             true
+QoS Class:                   BestEffort
+Node-Selectors:              <none>
+Tolerations:                 node.kubernetes.io/not-ready:NoExecute op=Exists for 300s
+                             node.kubernetes.io/unreachable:NoExecute op=Exists for 300s
+Events:
+  Type    Reason     Age   From               Message
+  ----    ------     ----  ----               -------
+  Normal  Scheduled  33s   default-scheduler  Successfully assigned default/demo-pod to demo-cluster-worker2
+  Normal  Pulling    33s   kubelet            spec.containers{dvwa}: Pulling image "demo-registry:5000/web-dvwa:latest"
+  Normal  Pulled     33s   kubelet            spec.containers{dvwa}: Successfully pulled image "demo-registry:5000/web-dvwa:latest" in 86ms (86ms including waiting). Image size: 178370991 bytes.
+  Normal  Created    33s   kubelet            spec.containers{dvwa}: Created container: dvwa
+  Normal  Started    32s   kubelet            spec.containers{dvwa}: Started container dvwa
+```
+
+**Step 5.** Open a browser to [http://localhost:30000](http://localhost:30000) and confirm you're able to interact with the workload.
 
 ## Cleaning Up
-When you're done, remove your Zarf package from your Kubernetes cluster and then delete the `.zst` file in your current working directory.
+
+**Step 1.** Disconnect the registry from the KinD network.
+
 ```bash
-make remove
+docker network disconnect kind "$REGISTRY_NAME"
 ```
+
+**Step 2.** If you added the registry certificate to the local CA store for this recipe, remove it.
+
+```bash
+sudo rm /usr/local/share/ca-certificates/deployment-registry.crt
+sudo update-ca-certificates
+```
+
+**Step 3.** If you no longer need the cluster, follow [Cleaning Up in Recipe 20](../recipe-20/README.md#cleaning-up).
+
+**Step 4.** If no other recipe uses the registry, follow [Cleaning Up in Recipe 19](../recipe-19/README.md#cleaning-up).
+
+## References
+**Anchore: Open Source | Guides | Vulnerability Scanning | Filter scan results**
+https://oss.anchore.com/docs/guides/vulnerability/filter-results/#product-identification
+
+**Cosign**
+Cosign stores attestations as OCI artifacts associated with an image digest. Attestations are not part of the image layers.
+https://docs.sigstore.dev/cosign/verifying/attestation/
+
+**Docker Scout: Create an exception using the VEX**
+https://docs.docker.com/scout/how-tos/create-exceptions-vex/
+
+**kind: Local Registry**
+https://kind.sigs.k8s.io/docs/user/local-registry/
+
+**kind: Using WSL2**
+https://kind.sigs.k8s.io/docs/user/using-wsl2/#accessing-a-kubernetes-service-running-in-wsl2
+
+**Kyverno: Host Mount**
+https://main.kyverno.io/docs/policy-types/cluster-policy/verify-images/sigstore/#host-mount
+
+**OCI Artifacts**
+Artifacts are stored as OCI manifests and reference a subject manifest via its digest.
+https://github.com/opencontainers/artifacts?tab=readme-ov-file
+
+**OpenVEX Specification v0.2.0**
+https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md#status-justifications
+
+**Package-URL (PURL) Specification: OCI Definition**
+https://github.com/package-url/purl-spec/blob/main/types/oci-definition.json

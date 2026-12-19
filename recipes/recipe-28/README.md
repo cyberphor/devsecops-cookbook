@@ -1,256 +1,250 @@
-# Deploy an agent using kagent
+# Deploy kagent on k3d in WSL using UDS
 
 ## Ingredients
 
-* [Deploy kagent on k3d in WSL using UDS](../recipe-27/README.md)
+* [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)
 * [Install kubectl](../setup/README.md#install-kubectl)
-* [Install Docker](../setup/README.md#install-docker)
-* [Install Skopeo](https://github.com/containers/skopeo/blob/main/install.md)
+* [Install Helm](../setup/README.md#install-helm)
+* [Install the kagent CLI](../setup/README.md#install-kagent-cli)
+* [Install UDS CLI v0.43.0](https://github.com/defenseunicorns/uds-cli/releases/tag/v0.43.0)
 
 ## Assumptions
 
 This recipe assumes the following:
 
 * You have administrative access to a Kubernetes cluster
-* Your current Kubernetes context points to the cluster where you installed kagent
-* The `kagent-default` worker pool has one ready replica
-* Your k3d cluster has one node called `k3d-uds-server-0` on the `k3d-uds` Docker network
-* No other agents or sandboxes use the worker pool
-* Port `5001` is available on localhost
-* Docker has internet access to download the base image and packages
-* The cluster allows HTTPS connections to OpenAI
-* Your `~/.env` file defines `OPENAI_API_KEY` with access to `gpt-5.3-codex` through the Responses API
+* UDS Core is installed on the cluster
+* All UDS Core pods are in a `Running` or `Completed` state
+* The Kubernetes cluster supports the `PodCertificateRequest` and `ClusterTrustBundle` APIs
+* Your current Kubernetes context points to the cluster where you installed UDS Core
+* Neither kagent nor Agent Substrate is installed on the cluster
+* The kagent CLI has internet access to download Helm charts during deployment
+* Your `~/.env` file defines `OPENAI_API_KEY`
 
 ## Recipe
 
-Check your Kubernetes context before you start. If the current context differs from `k3d-uds`, run `kubectl config use-context k3d-uds`. Confirm that the worker pool has one ready replica.
-
-```bash
-kubectl config current-context
-kubectl get workerpools -n kagent
-```
-
-**Prepare the worker storage**
-
-Check the filesystems on the k3d node. If `/var/lib/ate` already uses ext4, go to step 1.
-
-```bash
-docker exec k3d-uds-server-0 df -T /var/lib/ate /var/lib/rancher/k3s
-```
-
-If `/var/lib/ate` uses overlay and `/var/lib/rancher/k3s` uses ext4, put the worker files on the ext4 volume. The worker needs the same filesystem for the sandbox and its cache. The commands below keep the original directory at `/var/lib/ate.original` and restart the worker. Run them only on an idle cluster. If the `actors` directory contains files, stop here.
-
-```bash
-docker exec k3d-uds-server-0 sh -ec '
-  cd /var/lib
-  test -d ate/actors
-  test -z "$(ls -A ate/actors)"
-  test ! -e ate.original
-  mkdir rancher/k3s/ate
-  mv ate ate.original
-  ln -s /var/lib/rancher/k3s/ate ate'
-kubectl rollout restart -n ate-system daemonset/atelet
-kubectl rollout status -n ate-system daemonset/atelet --timeout=5m
-kubectl delete pod -n kagent -l ate.dev/worker-pool=kagent-default
-kubectl rollout status -n kagent deployment/kagent-default --timeout=5m
-```
-
-**Step 1.** Create a directory called `image`. The `deployment-engineer` agent will use a custom Codex image to review Helm charts without deploying them. Save the Dockerfile in `image` and the YAML files in your current directory.
-
-```bash
-mkdir -p image
-```
-
-**Step 2.** Create a file called `image/Dockerfile` with the following content. The [Codex image](https://github.com/kagent-dev/kagent/blob/v1.0.1/go/harness/codex/Dockerfile) includes the adapter that connects Codex to kagent. The first stage installs Helm, jq and yq. The second stage copies the complete filesystem into an empty image. This removes the layer deletion markers that prevent the worker from preparing the image.
-
-```dockerfile
-FROM ghcr.io/kagent-dev/kagent/codex-harness:1.0.1 AS harness
-USER root
-RUN apk add --no-cache helm jq yq-go
-
-FROM scratch
-COPY --from=harness / /
-USER 65532:65532
-WORKDIR /data
-EXPOSE 80 8081
-ENTRYPOINT ["/usr/local/bin/kagent-codex"]
-```
-
-**Step 3.** Build the `deployment-engineer` image. Docker uses only the files in `image` for the build.
-
-```bash
-docker buildx build --platform linux/amd64 --load -t deployment-engineer:1.0.1 image
-```
-
-**Step 4.** Create a directory called `certs` for the registry certificate.
-
-```bash
-mkdir -p certs
-```
-
-**Step 5.** Generate a private key and a certificate for the registry. Skopeo pushes images to `localhost:5001` from WSL. [`atelet`](https://github.com/kagent-dev/substrate/blob/v1.0.0/internal/imagecache/README.md), the Agent Substrate service on each node, pulls images from `deployment-registry.test:5000`. The certificate covers both hostnames.
-
-```bash
-openssl req -x509 -nodes -days 30 -newkey rsa:4096 \
-  -out certs/ca.crt -keyout registry.key \
-  -subj "/CN=deployment-registry.test" \
-  -addext "subjectAltName=DNS:deployment-registry.test,DNS:localhost"
-```
-
-**Step 6.** Start the registry on the `k3d-uds` Docker network. As in [Recipe 19](../recipe-19/README.md#deploy-a-container-registry), the registry uses TLS without authentication. Other containers on this network can read and write images.
-
-```bash
-docker run -d --name deployment-registry --network k3d-uds \
-  -p 127.0.0.1:5001:5000 \
-  -v "$PWD/certs/ca.crt:/certs/domain.crt:ro" \
-  -v "$PWD/registry.key:/certs/domain.key:ro" \
-  -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/domain.crt \
-  -e REGISTRY_HTTP_TLS_KEY=/certs/domain.key \
-  registry:3
-```
-
-**Step 7.** Push the image to the registry with [Skopeo](https://github.com/containers/skopeo/blob/main/docs/skopeo-copy.1.md). Skopeo uses the certificate from step 5 to verify the registry and saves the image digest in `digest.txt`.
-
-```bash
-skopeo copy --dest-tls-verify=true --dest-cert-dir certs --digestfile digest.txt \
-  docker-daemon:deployment-engineer:1.0.1 \
-  docker://localhost:5001/deployment-engineer:1.0.1
-```
-
-**Step 8.** Find the registry’s IP address on the Docker network. Under `Containers`, look for the `IPv4Address` of `deployment-registry`. Omit the network prefix (e.g., use `172.20.0.5` for `172.20.0.5/16`).
-
-```bash
-docker network inspect k3d-uds
-```
-
-**Step 9.** Create a file called [`registry-patch.yaml`](registry-patch.yaml) with the following content. Replace `REGISTRY_IP` with the address from step 8. The patch maps `deployment-registry.test` to that address and adds the registry certificate to the trust store for `atelet`.
+**Step 1.** Create a file called `openai-secret.yaml` with the following content. Save all recipe files in the same directory. This Kubernetes Secret stores the OpenAI API key for kagent. Leave the template expression in place. Zarf supplies the key during deployment.
 
 ```yaml
 ---
-spec:
-  template:
-    spec:
-      hostAliases:
-        - ip: "REGISTRY_IP"
-          hostnames: ["deployment-registry.test"]
-      volumes:
-        - name: deployment-registry-ca
-          configMap:
-            name: deployment-registry-ca
-      containers:
-        - name: atelet
-          volumeMounts:
-            - name: deployment-registry-ca
-              mountPath: /etc/ssl/certs/deployment-registry.crt
-              subPath: ca.crt
-              readOnly: true
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kagent-install-openai
+  namespace: kagent
+type: Opaque
+data:
+  OPENAI_API_KEY: '{{ .Values.openaiApiKey | b64enc }}'
 ```
 
-**Step 10.** Create a ConfigMap for the registry certificate. The patch from step 9 mounts the certificate from this ConfigMap.
+**Step 2.** Create a file called `zarf.yaml` with the following content. The Zarf package references the Secret from step 1 and the manifests you will create in steps 4 through 6. The four SHA-256 digests pin the images that kagent and Agent Substrate specify. The first Zarf deployment action creates the namespaces and copies the registry credentials. After Zarf creates the Secret, the second action passes `OPENAI_API_KEY` to the [kagent CLI](https://kagent.dev/docs/kagent/1.x/setup/installation/). The `kagent install` command sets up Agent Substrate 1.0.0, creates its credentials and provisions the PostgreSQL database for kagent. This recipe uses the default RustFS credentials. The deployment keeps the default gVisor worker and PostgreSQL outside the Istio ambient mesh. This preserves the worker tunnel and the connection between the Agent Substrate API and PostgreSQL.
 
-```bash
-kubectl create configmap deployment-registry-ca -n ate-system --from-file=certs/ca.crt
-```
-
-**Step 11.** Apply the patch to the `atelet` DaemonSet.
-
-```bash
-kubectl patch daemonset atelet -n ate-system --type=strategic --patch-file registry-patch.yaml
-```
-
-**Step 12.** Wait for `atelet` to restart on each node.
-
-```bash
-kubectl rollout status daemonset/atelet -n ate-system --timeout=5m
-```
-
-**Step 13.** Load `OPENAI_API_KEY` from your `~/.env` file.
-
-```bash
-source ~/.env
-```
-
-**Step 14.** Create a Kubernetes Secret for the agent. This keeps the agent’s credentials separate from the default kagent model configuration.
-
-```bash
-printf '%s' "$OPENAI_API_KEY" | kubectl create secret generic deployment-engineer-openai \
-  -n kagent --from-file=OPENAI_API_KEY=/dev/stdin
-```
-
-**Step 15.** Display the image digest from step 7. Copy the entire value, including `sha256:` and the 64 hexadecimal characters that follow it.
-
-```bash
-cat digest.txt
-```
-
-**Step 16.** Create a file called [`runtime.yaml`](runtime.yaml) with the following content. Replace `IMAGE_DIGEST` with the digest from step 15. Keep the `@` before the digest. The `ModelConfig` selects `gpt-5.3-codex` and the Secret from step 14. The [Harness](https://kagent.dev/docs/kagent/1.x/features/agents/agent-harness/) runs Codex with your image on the default worker pool.
+After Zarf applies the UDS Package and the Istio policy, the final action adds `atenet-egress` to the ambient mesh. Zarf waits for the gateway to become ready.
 
 ```yaml
 ---
-apiVersion: api.kagent.dev/v1alpha3
-kind: ModelConfig
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
 metadata:
-  name: deployment-engineer-model
-spec:
-  provider: OpenAI
-  model: gpt-5.3-codex
-  apiKeySecret: deployment-engineer-openai
-  apiKeySecretKey: OPENAI_API_KEY
-  openAI:
-    apiFormat: responses
----
-apiVersion: api.kagent.dev/v1alpha3
-kind: Harness
-metadata:
-  name: deployment-engineer-codex
-spec:
-  codex: {}
-  workload:
-    image: deployment-registry.test:5000/deployment-engineer@IMAGE_DIGEST
-  substrate:
-    workerPoolRef:
-      name: kagent-default
-    snapshotPolicy:
-      location: s3://ate-snapshots/kagent/
+  name: kagent
+  version: 1.0.1
+components:
+  - name: substrate-prerequisites
+    manifests:
+      - name: substrate-exemptions
+        namespace: uds-policy-exemptions
+        files:
+          - exemptions.yaml
+    images:
+      - name: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+      - name: cr.agentgateway.dev/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b
+      - name: ghcr.io/kagent-dev/kagent/controller:1.0.1
+      - name: ghcr.io/kagent-dev/kagent/tools:0.3.0
+      - name: ghcr.io/kagent-dev/kagent/ui:1.0.1
+      - name: ghcr.io/kagent-dev/substrate/ate-idp-server:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/ateapi:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/atecontroller:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/atelet:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/kubernetes-secrets:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/objectstore-plugin:v1.0.0
+      - name: ghcr.io/kagent-dev/substrate/podcertcontroller:v1.0.0
+      - name: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+      - name: rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
+  - name: kagent
+    manifests:
+      - name: openai-key
+        namespace: kagent
+        enableTemplating: true
+        files:
+          - openai-secret.yaml
+    actions:
+      onDeploy:
+        before:
+          - cmd: |
+              set -eu
+              for ns in podcertificate-controller-system ate-system kagent; do
+                kubectl get namespace "$ns" >/dev/null 2>&1 || kubectl create namespace "$ns"
+                if [ -z "$(kubectl get secret private-registry -n "$ns" --ignore-not-found -o name)" ]; then
+                  kubectl get secret private-registry -n uds-policy-exemptions \
+                    -o jsonpath='{.data.\.dockerconfigjson}' |
+                    base64 -d |
+                    kubectl create secret generic private-registry -n "$ns" \
+                      --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=/dev/stdin
+                fi
+              done
+  - name: kagent-installer
+    actions:
+      onDeploy:
+        before:
+          - description: Install kagent with the OpenAI provider
+            cmd: |
+              set -eu
+              key=$(kubectl get secret kagent-install-openai -n kagent -o jsonpath='{.data.OPENAI_API_KEY}')
+              OPENAI_API_KEY=$(printf '%s' "$key" | base64 -d)
+              test -n "$OPENAI_API_KEY"
+              export OPENAI_API_KEY
+              kagent install --provider OpenAI --namespace kagent
+              kubectl patch workerpool kagent-default -n kagent --type=merge \
+                -p '{"spec":{"template":{"labels":{"istio.io/dataplane-mode":"none"}}}}'
+              kubectl patch deployment kagent-postgresql -n kagent --type=merge \
+                -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":"none"}}}}}'
+              kubectl rollout status deployment/kagent-postgresql -n kagent --timeout=5m
+              kubectl rollout status deployment/kagent-default -n kagent --timeout=5m
+  - name: kagent-ingress
+    manifests:
+      - name: kagent-ingress
+        namespace: kagent
+        files:
+          - uds-package.yaml
+      - name: substrate-egress
+        namespace: ate-system
+        files:
+          - egress.yaml
+    actions:
+      onDeploy:
+        onSuccess:
+          - description: Add the Agent Substrate gateway to the Istio ambient mesh
+            cmd: |
+              set -eu
+              kubectl patch deployment atenet-egress -n ate-system --type=merge \
+                -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":"ambient"}}}}}'
+              kubectl rollout status deployment/atenet-egress -n ate-system --timeout=5m
 ```
 
-**Step 17.** Create a file called [`agent.yaml`](agent.yaml) with the following content. The `AgentTemplate` defines the system prompt. Codex can run shell commands in the sandbox without approval. The agent uses this template and the Harness from step 16.
+**Step 3.** Create a file called `values.yaml` with the following content. At deployment, UDS maps `openai_api_key` from `config.uds.hcl` to the Zarf value `openaiApiKey` that the Secret template uses. You will create `config.uds.hcl` in step 11.
+
+```yaml
+openaiApiKey: '{{ .vars.openai_api_key }}'
+```
+
+**Step 4.** Create a file called `exemptions.yaml` with the following content. `atelet` and the default gVisor worker require root access, additional Linux capabilities and write access to host paths. `atelet` is Agent Substrate's node-level supervisor, similar in purpose to Kubernetes' `kubelet`. It manages container images, sandbox lifecycles and snapshots. The default gVisor worker also requests an unconfined seccomp profile. Anyone who can create pods in `ate-system` or kagent can request the same privileges by matching the corresponding pod name pattern.
 
 ```yaml
 ---
-apiVersion: api.kagent.dev/v1alpha3
-kind: AgentTemplate
+apiVersion: uds.dev/v1alpha1
+kind: Exemption
 metadata:
-  name: deployment-engineer-template
+  name: kagent-substrate
+  namespace: uds-policy-exemptions
 spec:
-  modelConfig:
-    name: deployment-engineer-model
-  systemPrompt: |
-    Review Helm charts for Kubernetes deployments.
-    Use Helm to render charts, yq to select resources and jq to summarize them.
-    Work only in your local workspace. Never deploy resources.
-    Report any failed command.
----
-apiVersion: api.kagent.dev/v1alpha3
-kind: Agent
-metadata:
-  name: deployment-engineer
-spec:
-  template:
-    ref:
-      name: deployment-engineer-template
-  harnessRef:
-    name: deployment-engineer-codex
+  exemptions:
+    - title: Atelet
+      description: Atelet manages node devices and storage for the worker.
+      matcher:
+        namespace: ate-system
+        kind: pod
+        name: "^atelet-([a-z0-9]{5})?$"
+      policies:
+        - RequireNonRootUser
+        - RestrictCapabilities
+        - RestrictVolumeTypes
+        - RestrictHostPathWrite
+    - title: Default kagent worker
+      description: The gVisor worker mounts local storage and creates sandboxes.
+      matcher:
+        namespace: kagent
+        kind: pod
+        name: "^kagent-default-[a-z0-9]{8,10}-([a-z0-9]{5})?$"
+      policies:
+        - RequireNonRootUser
+        - RestrictCapabilities
+        - RestrictVolumeTypes
+        - RestrictHostPathWrite
+        - RestrictSeccomp
 ```
 
-**Step 18.** Create a file called [`egress.yaml`](egress.yaml) with the following content. The worker runs outside the Istio mesh. It connects to `atenet-egress` with its own TLS tunnel. This policy lets the gateway accept that tunnel on port `8443`. Istio still requires mutual TLS on the other ports.
+**Step 5.** Create a file called `uds-package.yaml` with the following content. The UDS tenant gateway routes requests for `kagent.uds.dev` to the `kagent-ui` service on port `8080`. The Package denies other traffic by default. The UI does not require sign-in. Use it only on a trusted network.
+
+The ingress rule for port `8083` lets `atenet-egress` request each agent’s startup configuration from the kagent controller.
+
+```yaml
+---
+apiVersion: uds.dev/v1alpha1
+kind: Package
+metadata:
+  name: kagent
+  namespace: kagent
+spec:
+  network:
+    expose:
+      - service: kagent-ui
+        selector:
+          app.kubernetes.io/component: ui
+          app.kubernetes.io/instance: kagent
+        host: kagent
+        port: 8080
+    allow:
+      - direction: Ingress
+        selector:
+          app.kubernetes.io/component: database
+        remoteNamespace: ate-system
+        remoteSelector:
+          app: ate-api-server
+        port: 5432
+      - direction: Ingress
+        selector:
+          app.kubernetes.io/component: controller
+        remoteNamespace: ate-system
+        remoteSelector:
+          app: atenet-egress
+        port: 8083
+      - direction: Ingress
+        selector:
+          app.kubernetes.io/instance: kagent
+        remoteGenerated: IntraNamespace
+        ports: [5432, 8083, 8084]
+      - direction: Egress
+        selector:
+          app.kubernetes.io/instance: kagent
+        remoteGenerated: IntraNamespace
+        ports: [5432, 8083, 8084]
+      - direction: Egress
+        selector:
+          app.kubernetes.io/component: controller
+        remoteGenerated: KubeAPI
+      - direction: Egress
+        selector:
+          app.kubernetes.io/component: controller
+        remoteNamespace: ate-system
+        ports: [443, 8443]
+      - direction: Egress
+        selector:
+          ate.dev/worker-pool: kagent-default
+        remoteNamespace: ate-system
+        remoteSelector:
+          app: atenet-egress
+        ports: [443, 8443]
+```
+
+**Step 6.** Create a file called [`egress.yaml`](egress.yaml) with the following content. The worker runs outside the Istio mesh. It connects to `atenet-egress` with its own TLS tunnel. This policy lets the gateway accept that tunnel on port `8443`. Istio still requires mutual TLS on the other ports.
 
 ```yaml
 ---
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
-  name: deployment-engineer-egress
+  name: atenet-egress
   namespace: ate-system
 spec:
   selector:
@@ -263,244 +257,178 @@ spec:
       mode: PERMISSIVE
 ```
 
-**Step 19.** Allow `atenet-egress` to request the agent’s startup configuration from the kagent controller. The first command adds an ingress rule to the UDS Package from Recipe 27. Apply the policy before you add the gateway to the ambient mesh. Run this step once.
+**Step 7.** Enable [UDS CLI Next](https://github.com/defenseunicorns/uds-cli/tree/v0.43.0#cli-modes) in this shell. Next is an alpha preview in v0.43.0. It supports [sensitive configuration values](https://github.com/defenseunicorns/uds-cli/blob/v0.43.0/docs/reference/next/config-uds-hcl.mdx#variables). UDS plans to remove the legacy YAML workflow after the beta migration window.
 
 ```bash
-kubectl patch packages.uds.dev kagent -n kagent --type=json -p='[
-  {"op":"add","path":"/spec/network/allow/-","value":{
-    "direction":"Ingress","selector":{"app.kubernetes.io/component":"controller"},
-    "remoteNamespace":"ate-system","remoteSelector":{"app":"atenet-egress"},"port":8083
-  }}
-]'
-kubectl apply -f egress.yaml
-kubectl patch deployment atenet-egress -n ate-system --type=merge \
-  -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":"ambient"}}}}}'
-kubectl rollout status deployment/atenet-egress -n ate-system --timeout=5m
+export CLI_FEATURES=NextMode=true
 ```
 
-**Step 20.** Create the model configuration and harness.
+**Step 8.** Create the Zarf package from the directory that contains the files from steps 1 through 6.
 
 ```bash
-kubectl apply -n kagent -f runtime.yaml
+uds tools zarf package create . --confirm
 ```
 
-**Step 21.** Deploy the `deployment-engineer` agent and its template.
+**Step 9.** Create a file called `bundle.uds.hcl` with the following content. This file tells UDS to include the Zarf package from step 8 and the `values.yaml` template from step 3 in the bundle.
+
+```hcl
+uds {
+  bundle_api_version = "uds.dev/v1alpha1"
+}
+
+metadata {
+  name    = "kagent"
+  version = "1.0.1"
+}
+
+package "kagent" {
+  source       = "./zarf-package-kagent-amd64-1.0.1.tar.zst"
+  values_files = ["values.yaml"]
+  signature_verification {
+    verify = false
+  }
+}
+```
+
+**Step 10.** Create the UDS bundle from the local Zarf package. UDS CLI Next requires `--unsigned` unless you specify a signing method (e.g., `--signing-key` or `--keyless`).
 
 ```bash
-kubectl apply -n kagent -f agent.yaml
+uds bundle create . --unsigned
 ```
 
-**Step 22.** Wait for the agent to become ready.
+**Step 11.** Create a file called `config.uds.hcl` with the following content. At deployment, UDS reads `api.key` from the same directory as `config.uds.hcl`. You will create `api.key` in step 13. The UDS [`file()` function](https://github.com/defenseunicorns/uds-cli/blob/v0.43.0/docs/reference/next/helper-functions.mdx#filepath) reads the entire file. To avoid passing other settings from `~/.env` to UDS, use a separate file for the key. The `sensitive()` function masks the key in UDS diagnostics (it does not encrypt the file).
+
+```hcl
+variables = {
+  openai_api_key = sensitive(file("api.key"))
+}
+```
+
+**Step 12.** Load `OPENAI_API_KEY` from your `~/.env` file.
 
 ```bash
-kubectl wait -n kagent --for=condition=Ready \
-  agents.api.kagent.dev/deployment-engineer --timeout=5m
+source ~/.env
 ```
 
-**Step 23.** Open the [kagent UI](https://kagent.uds.dev) in your browser.
-
-**Step 24.** Select **Agents**. Select `deployment-engineer` to start a chat.
-
-**Step 25.** Send the following request. The agent runs Helm, yq and jq in an Agent Substrate sandbox without cluster credentials.
-
-```text
-Create a sample chart with helm create demo.
-Render it with helm template demo ./demo.
-Use yq to select the Deployment and convert it to JSON.
-Use jq to print its name, replica count and container images.
-
-Show the commands and the final jq result. Omit the full manifests.
-Do not install the chart.
-```
-
-**Step 26.** Find the Deployment name, replica count and container images in the command output. Expect `demo`, one replica and `nginx:1.16.0`.
-
-## Troubleshooting
-
-**The agent does not appear in the kagent UI**
-
-Check which cluster contains the agent. If you applied the manifests to another cluster, select the context from Recipe 27. Repeat steps 8 through 22.
+**Step 13.** Save only the key in `api.key` next to `config.uds.hcl`. Keep this file out of version control.
 
 ```bash
-kubectl config get-contexts
-kubectl --context k3d-uds get agents.api.kagent.dev -n kagent
+printf '%s' "$OPENAI_API_KEY" > api.key
 ```
 
-**Skopeo reports `certificate signed by unknown authority`**
-
-If you generated a new certificate after starting the registry, restart the registry. Verify the certificate before you repeat step 7.
+**Step 14.** Deploy the UDS bundle with the configuration file. Confirm the deployment when prompted.
 
 ```bash
-docker restart deployment-registry
-curl --cacert certs/ca.crt https://localhost:5001/v2/
+uds bundle deploy ./uds-bundle-kagent-amd64-1.0.1.tar.zst \
+  --config config.uds.hcl --skip-signature-verification --prompt
 ```
 
-**The worker reports `i/o timeout` while it pulls the image**
-
-Check that the registry runs on the same Docker network as the cluster. If the registry stopped, run `docker start deployment-registry`. Compare its address with the address in step 9.
+**Step 15.** Verify that the PodCertificate controller is running.
 
 ```bash
-docker ps -a --filter name=deployment-registry
-docker network inspect k3d-uds
+kubectl get pods -n podcertificate-controller-system
 ```
 
-**The controller reports `GoldenActorCrashed`**
-
-Check the controller logs for `while creating whiteout` and `operation not permitted`. A whiteout marks a file that an image layer removes. The worker cannot create this marker. Check that the final stage in step 2 starts with `FROM scratch`. Repeat steps 3 and 7. Update the digest in `runtime.yaml` and repeat steps 20 through 22.
+**Step 16.** Verify that ten Agent Substrate pods are running. The RustFS initialization job may also appear as `Completed`.
 
 ```bash
-kubectl logs -n kagent deployment/kagent-controller | grep 'golden build failed'
+kubectl get pods -n ate-system
 ```
 
-
-**The agent does not become ready**
-
-Check the agent’s conditions and events. If the worker cannot prepare the image, compare the digest in `runtime.yaml` with `digest.txt`. Verify that the registry IP address from step 8 matches `registry-patch.yaml`.
+**Step 17.** Verify that five kagent pods are running.
 
 ```bash
-kubectl describe agents.api.kagent.dev deployment-engineer -n kagent
+kubectl get pods -n kagent
 ```
 
-**The worker reports `not supported as upperdir` or `invalid cross-device link`**
-
-Check the storage on the k3d node. The first error occurs when the worker tries to write an overlay on another overlay. The second occurs when the worker cannot link files from its cache to the sandbox. Follow **Prepare the worker storage** before you retry the deployment.
-
-```bash
-docker exec k3d-uds-server-0 df -T /var/lib/ate/actors /var/lib/ate/sandbox-asset-cache
-```
-
-**The Codex harness reports `bootstrap initialization deadline`**
-
-Check the worker logs. If the controller reports a failed wakeup probe on port `8081`, look for the first error from the harness.
-
-```bash
-kubectl logs -n kagent deployment/kagent-default | grep -E 'codex harness stopped|egress tunnel'
-kubectl logs -n ate-system deployment/atenet-egress | grep GetBootstrapConfig
-```
-
-If the gateway reports `grpc.status=14`, check the controller ingress rule and gateway label in step 19. If the worker reports `gateway TLS handshake: EOF`, check the policy from step 18. After a successful request, the gateway logs show `grpc.status=0`.
-
-**OpenAI returns `404 Not Found` when you send a message**
-
-If OpenAI reports that the model does not exist or you cannot access it, check the model in `runtime.yaml`. Select a Codex model that your API key can use with the Responses API. Repeat step 20. Wait for the new revision to become ready. Start a new chat.
-
-**The worker pool has no ready replicas**
-
-Check the `kagent-default` worker pool. Expect one ready replica and `True` in the `RESOLVED` column. If either value differs, review the [kagent installation](../recipe-27/README.md#troubleshooting).
+**Step 18.** Verify that the default worker pool has one ready replica and `RESOLVED` is `True`.
 
 ```bash
 kubectl get workerpools -n kagent
 ```
 
-**The documentation build includes the registry key**
-
-If you run this recipe in the cookbook directory, check the generated site before you share it. The `exclude_docs` setting in `zensical.toml` excludes `recipe-28/registry.key` and `recipe-28/certs/`. From the repository root, rebuild the site to remove old copies. The `find` command should return no output.
+**Step 19.** Verify that the UDS Package reports `Ready` and lists `kagent.uds.dev` as its endpoint.
 
 ```bash
-uvx zensical build --clean
-find site/recipe-28 -name registry.key -o -name ca.crt
+kubectl get packages.uds.dev kagent -n kagent
 ```
 
-**The registry does not contain the image**
+**Step 20.** Add the following entry to the hosts file on the computer where you run your browser. On Windows, open `C:\Windows\System32\drivers\etc\hosts` as an administrator. For access from WSL, add the same entry to `/etc/hosts`.
 
-Check the registry catalog for `deployment-engineer`. If the repository is missing, repeat step 7. If the digest changes, update `runtime.yaml` and repeat step 20.
+```text
+127.0.0.1 kagent.uds.dev
+```
+
+**Step 21.** Open [the kagent UI](https://kagent.uds.dev) in your browser. The agent list starts empty on a new installation.
+
+## Troubleshooting
+
+**The gateway cannot retrieve the agent’s startup configuration**
+
+If `atenet-egress` reports `grpc.status=14`, check the ingress rule for port `8083` from step 5. Confirm that the gateway’s pod template has the label `istio.io/dataplane-mode: ambient`. If the worker reports `gateway TLS handshake: EOF`, check the policy from step 6. Expect `PERMISSIVE` on port `8443` and `STRICT` on the other ports.
 
 ```bash
-curl --cacert certs/ca.crt https://localhost:5001/v2/_catalog
+kubectl get packages.uds.dev kagent -n kagent -o yaml
+kubectl get deployment atenet-egress -n ate-system -o yaml
+kubectl get peerauthentication atenet-egress -n ate-system -o yaml
+```
+
+**The browser reports an expired certificate**
+
+Check the certificate that the UDS tenant gateway presents for `kagent.uds.dev`. If the `notAfter` date has passed, renew the gateway certificate before you use the UI.
+
+```bash
+openssl s_client -connect 127.0.0.1:443 -servername kagent.uds.dev </dev/null 2>/dev/null | openssl x509 -noout -dates
+```
+
+**The PodCertificate controller fails to start**
+
+Check which certificate API resources the cluster supports. The output should include `clustertrustbundles` and `podcertificaterequests`. If either resource is missing, [enable the required APIs](https://github.com/agent-substrate/substrate/blob/main/docs/guides/operator-install.md) before retrying the deployment.
+
+```bash
+kubectl api-resources --api-group=certificates.k8s.io
+```
+
+**Falco or Istio reports inotify errors**
+
+Check for pods that have a status other than `Running` or `Completed`. If all pods are running or completed, the command returns no output. If the output lists Falco or Istio pods, check their logs for inotify errors. If you find these errors, [raise the inotify limit as described in Recipe 23](../recipe-23/README.md#troubleshooting). Allow up to five minutes per retry for Istio and its dependent pods to recover. Run the pod check again.
+
+```bash
+kubectl get pods -A --no-headers | grep -Ev 'Running|Completed'
+```
+
+**Atelet init container fails with `CreateContainerConfigError`**
+
+If UDS sets `runAsNonRoot` on the Atelet init container, check the Atelet name pattern in `exemptions.yaml` from step 4. The pattern must match the generated name prefix during mutation and the full pod name during validation. A pattern that matches only the full name misses the mutation step.
+
+**Kubernetes reports `FailedToRetrieveImagePullSecret`**
+
+Zarf rewrites image references even when a namespace lacks the `private-registry` Secret. Check the affected namespace for that Secret. The command below checks the kagent namespace. If the Secret is missing, run only the `for ns` loop from step 2 in the same WSL shell. The loop starts with `for ns` and ends with `done` under `onDeploy.before` in `zarf.yaml`. It copies the missing registry credentials from `uds-policy-exemptions`. Wait for any active installation to finish before retrying. If you deleted `api.key`, repeat steps 12 and 13 before you retry.
+
+```bash
+kubectl get secret private-registry -n kagent
 ```
 
 ## Cleaning Up
 
-These steps leave kagent and the worker storage on the ext4 volume in place.
+These steps delete the installation, including its agents, database and Substrate resources. Run the commands from the directory where you built the bundle.
 
-**Step 1.** Delete your test chats in the kagent UI. Delete the `deployment-engineer` agent.
-
-```bash
-kubectl delete agents.api.kagent.dev deployment-engineer -n kagent
-```
-
-**Step 2.** Delete the agent template.
+**Step 1.** Delete the temporary copy of the OpenAI API key.
 
 ```bash
-kubectl delete agenttemplates.api.kagent.dev deployment-engineer-template -n kagent
+rm api.key
 ```
 
-**Step 3.** Delete the model configuration and harness.
+**Step 2.** Uninstall kagent and Agent Substrate.
 
 ```bash
-kubectl delete -n kagent -f runtime.yaml
+kagent uninstall --namespace kagent
 ```
 
-**Step 4.** Delete the Secret that contains the agent’s OpenAI API key.
+**Step 3.** Remove the UDS bundle, including the kagent UDS Package and the gateway policy. The CLI leaves the kagent namespace and its registry pull secret behind. Delete that namespace only if it contains nothing else you need.
 
 ```bash
-kubectl delete secret deployment-engineer-openai -n kagent
+uds bundle remove ./uds-bundle-kagent-amd64-1.0.1.tar.zst --skip-signature-verification --prompt
 ```
 
-**Step 5.** Create a file called [`remove-registry.yaml`](remove-registry.yaml) with the following content. Replace `REGISTRY_IP` with the address in `registry-patch.yaml`. This patch removes the registry hostname, certificate volume and volume mount from the DaemonSet.
-
-```yaml
----
-spec:
-  template:
-    spec:
-      hostAliases:
-        - ip: "REGISTRY_IP"
-          $patch: delete
-      volumes:
-        - name: deployment-registry-ca
-          $patch: delete
-      containers:
-        - name: atelet
-          volumeMounts:
-            - mountPath: /etc/ssl/certs/deployment-registry.crt
-              $patch: delete
-```
-
-**Step 6.** Remove the registry settings from the `atelet` DaemonSet.
-
-```bash
-kubectl patch daemonset atelet -n ate-system --type=strategic --patch-file remove-registry.yaml
-```
-
-**Step 7.** Wait for `atelet` to restart on each node.
-
-```bash
-kubectl rollout status daemonset/atelet -n ate-system --timeout=5m
-```
-
-**Step 8.** Delete the ConfigMap that contains the registry certificate.
-
-```bash
-kubectl delete configmap deployment-registry-ca -n ate-system
-```
-
-**Step 9.** Remove the registry and its anonymous volume. The `-v` option deletes the images stored in the registry.
-
-```bash
-docker rm -fv deployment-registry
-```
-
-**Step 10.** Delete the registry key and certificate.
-
-```bash
-rm registry.key certs/ca.crt
-```
-
-**Step 11.** Remove the gateway label and policy. Remove only the ingress rule from step 19. The test below checks the seventh rule in the Package from Recipe 27. If the test fails, use `kubectl edit packages.uds.dev kagent -n kagent` to remove the matching rule.
-
-```bash
-kubectl patch deployment atenet-egress -n ate-system --type=merge \
-  -p '{"spec":{"template":{"metadata":{"labels":{"istio.io/dataplane-mode":null}}}}}'
-kubectl rollout status deployment/atenet-egress -n ate-system --timeout=5m
-kubectl delete -f egress.yaml
-kubectl patch packages.uds.dev kagent -n kagent --type=json -p='[
-  {"op":"test","path":"/spec/network/allow/6","value":{
-    "direction":"Ingress","selector":{"app.kubernetes.io/component":"controller"},
-    "remoteNamespace":"ate-system","remoteSelector":{"app":"atenet-egress"},"port":8083
-  }},
-  {"op":"remove","path":"/spec/network/allow/6"}
-]'
-```
-
-**Step 12.** If you created an OpenAI API key for this agent, revoke it.
+**Step 4.** Remove the `kagent.uds.dev` entry from each hosts file you edited in step 20.

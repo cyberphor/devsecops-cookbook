@@ -1,0 +1,2 @@
+imageRepository: '{{ .vars.image_repository }}'
+imageDigest: '{{ .vars.image_digest }}'

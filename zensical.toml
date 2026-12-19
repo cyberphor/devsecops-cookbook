@@ -4,8 +4,18 @@ docs_dir = "recipes"
 exclude_docs = """
 node_modules/
 *.tar.zst
+recipe-19/registry.key
+recipe-19/certs/
+recipe-19/sample-image/
+recipe-19/sample-pull/
+recipe-19/digest.txt
+recipe-25/*.key
+recipe-25/*.crt
 recipe-28/registry.key
 recipe-28/certs/
+recipe-29/registry.key
+recipe-29/repository.txt
+recipe-29/certs/
 """
 nav = [
   { "Setup Guides" = "setup/README.md" },
@@ -18,6 +28,11 @@ nav = [
     { "Add observability and security to an Azure Kubernetes Service (AKS) instance using OpenTelemetry and Elastic" = "recipe-10/README.md" },
     { "Dashboards-as-Code Using Terraform, Azure, and Grafana" = "recipe-16/README.md" },
   ] },
+  { "Agent Orchestration" = [
+    { "Deploy kagent on k3d in WSL" = "recipe-27/README.md" },
+    { "Deploy kagent on k3d in WSL using UDS" = "recipe-28/README.md" },
+    { "Deploy an agent using kagent and UDS" = "recipe-29/README.md" },
+  ] },
   { "Continuous Integration" = [
     { "Create a CI/CD pipeline in Azure DevOps using Terraform, Ansible, and BASH" = "recipe-01/README.md" },
     { "GitHub Actions Workflows" = "recipe-11/README.md" },
@@ -26,16 +41,17 @@ nav = [
   { "Continuous Delivery" = [
     { "Initialize Zarf on a Kubernetes Cluster" = "recipe-22/README.md" },
     { "Deploy UDS Core onto a Kubernetes Cluster" = "recipe-23/README.md" },
-    { "Enforce Supply Chain Security Using Attestations and Policy-as-Code" = "recipe-19/README.md" },
-    { "Using Pepr to Enforce Software Supply Chain Security" = "recipe-25/README.md" },
-    { "Deploy a containerized application to Azure Container Instances and a serverless function to Azure Functions" = "recipe-07/README.md" },
     { "Deploy an App Using Zarf" = "recipe-24/README.md" },
+    { "Enforce Supply Chain Security Using Attestations and Policy-as-Code" = "recipe-25/README.md" },
+    { "Using Pepr to Enforce Software Supply Chain Security" = "recipe-26/README.md" },
+    { "Deploy a containerized application to Azure Container Instances and a serverless function to Azure Functions" = "recipe-07/README.md" },
   ] },
   { "Platform Engineering" = [
     { "Local Infrastructure" = [
       { "Create a Windows 11 and Server 2022 Vagrant box using Packer" = "recipe-02/README.md" },
       { "Create and Use a Virtual Machine Template in Proxmox with Packer and Terraform" = "recipe-14/README.md" },
       { "OpenStack" = "recipe-13/README.md" },
+      { "Deploy a Local Container Registry Using Docker" = "recipe-19/README.md" },
     ] },
     { "Cloud Infrastructure" = [
       { "Build an Azure VM Image with Packer" = "recipe-05/README.md" },
@@ -48,11 +64,6 @@ nav = [
     { "Container Orchestration" = [
       { "Deploy a Kubernetes Cluster Using KinD" = "recipe-20/README.md" },
       { "Deploy a Kubernetes Cluster Using k3d" = "recipe-21/README.md" },
-    ] },
-    { "Agent Orchestration" = [
-      { "Deploy kagent on k3d in WSL" = "recipe-26/README.md" },
-      { "Deploy kagent on k3d in WSL using UDS" = "recipe-27/README.md" },
-      { "Deploy an agent using kagent" = "recipe-28/README.md" },
     ] },
   ] },
 ]

@@ -2,7 +2,7 @@
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
-  name: deployment-engineer-egress
+  name: atenet-egress
   namespace: ate-system
 spec:
   selector:
