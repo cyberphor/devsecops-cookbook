@@ -1,0 +1,55 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: pepr-squidfall, namespace: squidfall}
+rules:
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: pepr-squidfall, namespace: squidfall}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: pepr-squidfall}
+subjects:
+- {kind: ServiceAccount, name: pepr-squidfall, namespace: pepr-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: pepr-squidfall, namespace: pepr-system}
+rules:
+- apiGroups: [pepr.dev]
+  resources: [peprstores]
+  resourceNames: [pepr-squidfall-store, pepr-squidfall-schedule]
+  verbs: [get, patch, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: pepr-squidfall, namespace: pepr-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: pepr-squidfall}
+subjects:
+- {kind: ServiceAccount, name: pepr-squidfall, namespace: pepr-system}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: pepr-squidfall, namespace: kagent}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: controller}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: pepr-system}}
+      podSelector: {matchLabels: {app: pepr-squidfall-watcher}}
+    ports: [{port: 8083}, {port: 15008}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: {name: pepr-squidfall, namespace: kagent}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/component: controller}}
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        serviceAccounts: ["pepr-system/pepr-squidfall"]
+    to:
+    - operation: {ports: ["8083"]}

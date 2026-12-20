@@ -333,6 +333,8 @@ Do not install the chart.
 
 **Step 29.** Find the Deployment name, replica count and container images in the command output. Expect `demo`, one replica and `nginx:1.16.0`.
 
+Keep the agent running to [diagnose a Helm chart in Recipe 30](../recipe-30/README.md) or [repair a Deployment in Recipe 31](../recipe-31/README.md).
+
 ## Troubleshooting
 
 **Helm reports `invalid ownership metadata`**
@@ -465,6 +467,8 @@ kubectl get workerpools -n kagent
 ```
 
 ## Cleaning Up
+
+If you completed Recipe 31, [clean up its resources first](../recipe-31/README.md#cleaning-up). The second agent uses this recipe’s model configuration and harness.
 
 These steps leave kagent and Agent Substrate in place. They do not delete images from an existing registry.
 

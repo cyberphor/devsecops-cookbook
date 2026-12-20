@@ -1,0 +1,24 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: squidfall-mcp-scale}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["deployments/scale"]
+  matchConditions:
+  - name: mcp-identity
+    expression: "request.userInfo.username == 'system:serviceaccount:kagent:squidfall-mcp'"
+  validations:
+  - expression: "request.namespace == 'squidfall' && request.name == 'squidfall-demo' && oldObject.spec.replicas == 1 && object.spec.replicas == 3"
+    message: "The squidfall MCP identity may only scale squidfall-demo from one replica to three."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: squidfall-mcp-scale}
+spec:
+  policyName: squidfall-mcp-scale
+  validationActions: [Deny]

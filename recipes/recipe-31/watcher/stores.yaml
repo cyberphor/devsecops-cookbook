@@ -1,0 +1,17 @@
+apiVersion: pepr.dev/v1
+kind: PeprStore
+metadata:
+  name: pepr-squidfall-store
+  namespace: pepr-system
+  labels:
+    pepr.dev-cacheID: "0"
+data: {}
+---
+apiVersion: pepr.dev/v1
+kind: PeprStore
+metadata:
+  name: pepr-squidfall-schedule
+  namespace: pepr-system
+  labels:
+    pepr.dev-cacheID: "0"
+data: {}

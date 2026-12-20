@@ -1,0 +1,4 @@
+replicaCount: 1
+image:
+  repository: quay.io/nginx/nginx-unprivileged
+  tag: 1.31.6-alpine
