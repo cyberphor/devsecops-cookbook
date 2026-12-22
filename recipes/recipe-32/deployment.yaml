@@ -1,0 +1,68 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harbor-runner
+  namespace: harbor
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: harbor-runner
+  template:
+    metadata:
+      labels:
+        app: harbor-runner
+    spec:
+      serviceAccountName: harbor-runner
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: harbor
+          image: docker.io/library/harbor-benchmark:1.0.0
+          command: ["sleep", "infinity"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          envFrom:
+            - secretRef:
+                name: model-keys
+                optional: true
+          volumeMounts:
+            - name: benchmark
+              mountPath: /opt/benchmark
+              readOnly: true
+      volumes:
+        - name: benchmark
+          configMap:
+            name: benchmark
+            items:
+              - key: harbor.yaml
+                path: harbor.yaml
+              - key: task.toml
+                path: task/task.toml
+              - key: instruction.md
+                path: task/instruction.md
+              - key: Dockerfile
+                path: task/environment/Dockerfile
+              - key: solve.sh
+                path: task/solution/solve.sh
+                mode: 0555
+              - key: test.sh
+                path: task/tests/test.sh
+                mode: 0555
+              - key: SKILL.md
+                path: skills/count-errors/SKILL.md

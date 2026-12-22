@@ -1,0 +1,27 @@
+---
+agents:
+  - name: oracle
+  - name: nop
+n_concurrent_trials: 1
+tasks:
+  - path: /opt/benchmark/task
+jobs_dir: /home/harbor/jobs
+environment:
+  type: ack
+  force_build: false
+  kwargs:
+    namespace: harbor-trials
+    image_pull_secret: private-registry
+    pod_overrides:
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - securityContext:
+              privileged: false
+              runAsUser: 1000
+              runAsNonRoot: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+              seccompProfile:
+                type: RuntimeDefault

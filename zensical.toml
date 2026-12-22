@@ -34,6 +34,7 @@ nav = [
     { "Deploy an agent using kagent and UDS" = "recipe-29/README.md" },
     { "Troubleshoot a Helm chart using the kagent UI" = "recipe-30/README.md" },
     { "Deploy an autonomous software deployment engineer using kagent and UDS" = "recipe-31/README.md" },
+    { "Deploy Harbor on k3d in WSL using UDS" = "recipe-32/README.md" },
   ] },
   { "Continuous Integration" = [
     { "Create a CI/CD pipeline in Azure DevOps using Terraform, Ansible, and BASH" = "recipe-01/README.md" },

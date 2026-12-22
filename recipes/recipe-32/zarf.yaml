@@ -1,0 +1,29 @@
+---
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: harbor-benchmark
+  version: 1.0.0
+components:
+  - name: benchmark
+    manifests:
+      - name: runner
+        namespace: harbor
+        files:
+          - runner.yaml
+      - name: trials
+        namespace: harbor-trials
+        files:
+          - trials.yaml
+      - name: network
+        namespace: harbor
+        files:
+          - network.yaml
+      - name: harbor-runner
+        namespace: harbor
+        kustomize:
+          files:
+            - .
+    images:
+      - name: docker.io/library/harbor-benchmark:1.0.0
+      - name: docker.io/library/count-errors:1.0.0
