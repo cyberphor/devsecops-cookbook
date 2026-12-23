@@ -1,53 +1,34 @@
 # Deploy Harbor on k3d in WSL using UDS
 
+## Scenario
+
+Your team needs a repeatable process for developing benchmarks for agents. They are currently focused on developing a benchmark that would justify allowing an agent to complete a specific task autonomously (i.e., without a human in the loop). To demonstrate one way of doing this, you decide to deploy Harbor onto a k3d cluster in WSL using the UDS CLI. 
+
 ## Ingredients
 
 * [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)
 * [Install Docker](../setup/README.md#install-docker)
 * [Install kubectl](../setup/README.md#install-kubectl)
-* [Install UDS CLI v0.43.0](https://github.com/defenseunicorns/uds-cli/releases/tag/v0.43.0)
-* For the optional example, get an [OpenAI API key](https://platform.openai.com/api-keys) or an [Anthropic API key](https://console.anthropic.com/settings/keys) for the selected harness
+* [Install the UDS CLI](../setup/README.md#install-the-uds-cli)
 
 ## Assumptions
 
 This recipe assumes the following:
 
-* You run the commands in the same Bash shell from the cookbook’s `recipes/recipe-32` directory in WSL 2
-* You have administrative access to the Linux AMD64 k3d cluster from [Recipe 23](../recipe-23/README.md)
+* You have administrative access to a Kubernetes cluster
 * Your current Kubernetes context points to that cluster
-* The cluster has at least two available CPUs, 4 GiB of available memory and 10 GiB of available ephemeral storage
-* You can reserve the `harbor` and `harbor-trials` namespaces for this recipe
-* Docker and Zarf use the same Docker daemon in WSL
-* For the optional example, the trial Pods can download the selected harness and reach its model provider
-
-## Scenario
-
-A team wants to benchmark an agent that counts errors in a log. Before you evaluate the agent, how do you know the benchmark can detect a missing answer?
-
-Run the same [Harbor](https://docs.harborframework.com/getting-started/quick-start) task twice with different agents. Both trials use the same [instructions](task/instruction.md) and [sample log](task/environment/Dockerfile).
-
-* The `oracle` agent runs the [reference solution](task/solution/solve.sh). It counts both occurrences of `ERROR timeout`.
-* The `nop` agent takes no action. It leaves the answer file absent.
-
-The [verifier](task/tests/test.sh) awards one point for a file that contains `2` followed by a newline. It awards zero points for an incorrect or missing file. Neither agent requires a model API key.
-
-The [Deployment](deployment.yaml) keeps a runner Pod available for Harbor CLI commands. Harbor’s [`ack` backend](https://github.com/harbor-framework/harbor/blob/main/src/harbor/environments/ack.py) uses the Kubernetes API to create a separate Pod on k3d for each trial. You need no cloud sandbox account or Docker socket in the Pod.
-
-The [runner service account](runner.yaml) can create, inspect and delete Pods and execute commands in [`harbor-trials`](trials.yaml). The [Harbor job configuration](harbor.yaml) runs the trial containers as a non-root user without privileged mode or a mounted service account token. Use trusted tasks on a dedicated test cluster. Trial Pods can still make outbound network connections.
 
 ## Recipe
 
-**Step 1.** Verify that your current Kubernetes context points to the cluster from Recipe 23.
-
-```bash
-kubectl config current-context
-kubectl get nodes
-```
-
-**Step 2.** Build both images in WSL. The [runner image](image/Dockerfile) includes the Harbor CLI and the Kubernetes Python client. The [trial image](task/environment/Dockerfile) contains the sample log. Its image tag must match `docker_image` in the [task configuration](task/task.toml).
+**Step 1.** Build the [trial image](task/environment/Dockerfile) from the `recipes/recipe-32` directory. The image contains the sample log. Its tag must match the tag in `docker_image` in the [task configuration](task/task.toml).
 
 ```bash
 docker buildx build --platform linux/amd64 --load -t count-errors:1.0.0 task/environment
+```
+
+**Step 2.** Build the [runner image](image/Dockerfile) from the same directory. The image includes the Harbor CLI and the Kubernetes Python client.
+
+```bash
 docker buildx build --platform linux/amd64 --load -t harbor-benchmark:1.0.0 image
 ```
 
@@ -70,9 +51,10 @@ n_concurrent_trials: 1
 
 Keep the image tags when only the test changes. If you change a Dockerfile, rebuild that image with a new tag. Update its tag in `zarf.yaml` and either `deployment.yaml` or `task/task.toml`.
 
-**Step 5.** Create the Zarf package. Zarf uses [Kustomize](kustomization.yaml) to generate a ConfigMap from the job configuration, task and skill files. The package includes this ConfigMap, both images, the [network policy](network.yaml), the permissions and the Deployment.
+**Step 5.** Enable NextMode in this shell for the `uds tools` and `uds bundle` commands in UDS CLI v0.43.0. Create the Zarf package. Zarf uses [Kustomize](kustomization.yaml) to generate a ConfigMap from the job configuration, task and skill files. The package includes this ConfigMap, both images, the [network policy](network.yaml), the permissions and the Deployment.
 
 ```bash
+export CLI_FEATURES=NextMode=true
 uds tools zarf package create . --confirm
 ```
 
@@ -118,9 +100,9 @@ printf '%s\n' "$results"
 find "$results" -name reward.txt -print -exec cat {} \;
 ```
 
-### Example. Change the model, harness and skill
+### Example. Change the model and skill in Codex
 
-**Step 11.** Store the OpenAI API key in the runner namespace before you deploy the first Codex test. Keep provider keys outside the package. Model requests can incur charges.
+**Step 11.** Store the OpenAI API key in the runner namespace before you deploy the first Codex test. Keep the API key outside the package. Model requests can incur charges.
 
 ```bash
 key=OPENAI_API_KEY
@@ -132,9 +114,9 @@ printf '%s' "$token" | kubectl create secret generic model-keys -n harbor \
 unset token
 ```
 
-The runner reads the Secret when its Pod starts. If you change providers, update the Secret before deploying the new test.
+The runner reads the Secret when its Pod starts.
 
-**Step 12.** Replace only the `agents` list in [harbor.yaml](harbor.yaml). Harbor calls the harness an agent. This test uses Codex without a skill.
+**Step 12.** Replace only the `agents` list in [harbor.yaml](harbor.yaml). This test uses Codex without a skill.
 
 ```yaml
 agents:
@@ -155,18 +137,6 @@ Repeat steps 4 through 10 with version `1.0.1`. Keep the task and verifier uncha
 Repeat steps 4 through 10 with version `1.0.2`. Compare the reward with version `1.0.1`. Harbor [makes the skill available](https://docs.harborframework.com/jobs/skills) to the agent. The agent decides whether to use it. One pair of trials cannot establish whether the skill improves performance.
 
 **Step 14.** Change only `model_name` to `openai/gpt-5.4`. Keep the skill enabled. Repeat steps 4 through 10 with version `1.0.3`.
-
-**Step 15.** To try Claude Code, repeat step 11 with `key=ANTHROPIC_API_KEY` and your Anthropic key. Replace the `agents` list with the following configuration.
-
-```yaml
-agents:
-  - name: claude-code
-    model_name: anthropic/claude-sonnet-4-6
-    skills:
-      - /opt/benchmark/skills/count-errors
-```
-
-Repeat steps 4 through 10 with version `1.0.4`. This test changes both the harness and model. You cannot attribute a change in reward to the harness alone.
 
 ## Troubleshooting
 
@@ -202,15 +172,16 @@ kubectl describe rolebinding harbor-trials -n harbor-trials
 ```bash
 uds bundle remove "$bundle" \
   --skip-signature-verification --prompt
+unset CLI_FEATURES
 ```
 
-**Step 2.** Delete both dedicated namespaces. This removes any trial Pods left by interrupted jobs and the optional model provider Secret.
+**Step 2.** Delete both dedicated namespaces. This removes any trial Pods left by interrupted jobs and the optional `model-keys` Secret.
 
 ```bash
 kubectl delete namespace harbor-trials harbor --ignore-not-found
 ```
 
-**Step 3.** Revoke any model provider keys you created for this recipe.
+**Step 3.** If you created an OpenAI API key for this recipe, revoke it.
 
 **Step 4.** Remove the local images and the archives for the selected version. Keep any archives you want to deploy again.
 
