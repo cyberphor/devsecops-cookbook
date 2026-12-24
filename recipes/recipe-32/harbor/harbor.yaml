@@ -12,8 +12,12 @@ environment:
   force_build: false
   kwargs:
     namespace: harbor-trials
+    service_account: harbor-trial
     image_pull_secret: private-registry
     pod_overrides:
+      metadata:
+        labels:
+          app: harbor-trial
       spec:
         automountServiceAccountToken: false
         containers:

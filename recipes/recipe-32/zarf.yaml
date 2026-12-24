@@ -3,36 +3,28 @@ apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
   name: harbor-benchmark
-  version: 0.1.1
+  version: 0.1.3
 components:
   - name: benchmark
     manifests:
-      - name: model-keys
+      - name: harbor
         namespace: harbor
         enableTemplating: true
         files:
-          - codex/openai-secret.yaml
-      - name: runner
-        namespace: harbor
-        files:
-          - runner.yaml
+          - harbor/deployment.yaml
+          - harbor/secret.yaml
+          - harbor/service.yaml
+          - harbor/service-account.yaml
+          - harbor/uds-package.yaml
       - name: trials
         namespace: harbor-trials
         files:
-          - trials.yaml
-      - name: network
-        namespace: harbor
-        files:
-          - network.yaml
-          - service.yaml
-          - uds-package.yaml
-      - name: harbor-runner
-        namespace: harbor
-        kustomize:
-          files:
-            - .
+          - environment/role.yaml
+          - environment/role-binding.yaml
+          - environment/service-account.yaml
+          - environment/uds-package.yaml
     images:
-      - name: docker.io/library/harbor:0.31.0
+      - name: docker.io/library/harbor-runner:0.1.3
         source: daemon
       - name: docker.io/library/environment:0.1.1
         source: daemon

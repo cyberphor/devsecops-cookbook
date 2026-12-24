@@ -4,12 +4,12 @@ uds {
 
 metadata {
   name    = "harbor-benchmark"
-  version = "0.1.1"
+  version = "0.1.3"
 }
 
 package "harbor-benchmark" {
-  source = "./zarf-package-harbor-benchmark-amd64-0.1.1.tar.zst"
-  values_files = ["codex/values.yaml"]
+  source = "./zarf-package-harbor-benchmark-amd64-0.1.3.tar.zst"
+  values_files = ["harbor/values.yaml"]
   signature_verification {
     verify = false
   }

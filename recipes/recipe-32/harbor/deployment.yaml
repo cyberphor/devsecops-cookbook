@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: harbor
-          image: docker.io/library/harbor:0.31.0
+          image: docker.io/library/harbor-runner:0.1.3
           command: ["sleep", "infinity"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -49,20 +49,19 @@ spec:
           envFrom:
             - secretRef:
                 name: model-keys
-                optional: true
           volumeMounts:
-            - name: benchmark
-              mountPath: /opt/benchmark
-              readOnly: true
             - name: jobs
               mountPath: /home/harbor/jobs
             - name: api-access
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
         - name: viewer
-          image: docker.io/library/harbor:0.31.0
-          command: ["python", "-m", "uvicorn", "viewer:app", "--host", "0.0.0.0", "--port", "8080"]
-          workingDir: /opt/viewer
+          image: docker.io/library/harbor-runner:0.1.3
+          command: ["harbor", "view", "/home/harbor/jobs"]
+          args: ["--jobs", "--host", "0.0.0.0", "--port", "8080", "--dangerously-allow-remote"]
+          env:
+            - name: LITELLM_LOCAL_MODEL_COST_MAP
+              value: "True"
           ports:
             - name: http
               containerPort: 8080
@@ -85,10 +84,6 @@ spec:
             - name: jobs
               mountPath: /home/harbor/jobs
               readOnly: true
-            - name: benchmark
-              mountPath: /opt/viewer/viewer.py
-              subPath: viewer.py
-              readOnly: true
       volumes:
         - name: jobs
           emptyDir: {}
@@ -107,27 +102,3 @@ spec:
                     - path: namespace
                       fieldRef:
                         fieldPath: metadata.namespace
-        - name: benchmark
-          configMap:
-            name: benchmark
-            items:
-              - key: viewer.py
-                path: viewer.py
-              - key: harbor.yaml
-                path: harbor.yaml
-              - key: nonroot_ack.py
-                path: nonroot_ack.py
-              - key: task.toml
-                path: task/task.toml
-              - key: instruction.md
-                path: task/instruction.md
-              - key: Dockerfile
-                path: task/environment/Dockerfile
-              - key: solve.sh
-                path: task/solution/solve.sh
-                mode: 0555
-              - key: test.sh
-                path: task/tests/test.sh
-                mode: 0555
-              - key: SKILL.md
-                path: skills/count-errors/SKILL.md

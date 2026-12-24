@@ -1,0 +1,32 @@
+---
+apiVersion: uds.dev/v1alpha1
+kind: Package
+metadata:
+  name: harbor
+  namespace: harbor
+spec:
+  network:
+    expose:
+      - service: harbor-viewer
+        selector:
+          app: harbor-runner
+        host: harbor
+        port: 8080
+        match:
+          - method:
+              exact: GET
+            uri:
+              regex: '/((assets|fonts|jobs|rollouts|compare)(/.*)?|favicon[.](ico|svg))?'
+          - method:
+              exact: GET
+            uri:
+              regex: '/api/(health|config|auth/status|pricing|compare|rollouts(/filters)?|jobs(/filters)?|run/[^/]+/status)'
+          - method:
+              exact: GET
+            uri:
+              regex: '/api/jobs/[^/]+(/(analysis|tasks(/filters)?|chart-trials|trials(/[^/]+(/(navigation|trajectory|interaction|verifier-output))?)?))?'
+    allow:
+      - direction: Egress
+        selector:
+          app: harbor-runner
+        remoteGenerated: KubeAPI

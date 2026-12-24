@@ -1,15 +1,15 @@
-# Deploy Harbor on k3d in WSL using UDS
+# Deploy Harbor on k3d using UDS
 
 ## Scenario
 
-Your team needs a repeatable process for developing benchmarks for agents. They are currently focused on developing a benchmark that would justify allowing an agent to complete a specific task autonomously (i.e., without a human in the loop). To demonstrate one way of doing this, you decide to deploy Harbor onto a k3d cluster in WSL using the UDS CLI. 
+Your team needs a repeatable process for developing agent benchmarks. They are currently focused on developing a benchmark justifies allowing an agent to complete a specific task autonomously (i.e., without a human in the loop). To demonstrate one way of implementing such a process, you decide to deploy [Harbor](https://docs.harborframework.com/) onto a k3d cluster using the UDS CLI. 
 
 ## Ingredients
 
-* [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)
 * [Install Docker](../setup/README.md#install-docker)
 * [Install kubectl](../setup/README.md#install-kubectl)
 * [Install the UDS CLI](../setup/README.md#install-the-uds-cli)
+* [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)
 
 ## Assumptions
 
@@ -18,16 +18,14 @@ This recipe assumes the following:
 * Your current working directory is `recipes/recipe-32`
 * You have administrative access to a Kubernetes cluster
 * Your current Kubernetes context points to that cluster
-* You have a default Harbor configuration in [harbor.yaml](harbor.yaml) that runs two built-in Harbor agents, one trial at a time
-  * `oracle` runs the [reference solution](task/solution/solve.sh) to check that the verifier accepts the correct answer
-  * `nop` leaves the task untouched so you can check that the verifier rejects a missing answer
+* You have a `~/.env` file defines `OPENAI_API_KEY` 
 
 ## Recipe
 
-**Step 1.** Build a Harbor container image using the [Dockerfile defined in the Harbor directory](harbor/Dockerfile). It includes the Harbor CLI and the Kubernetes Python client. Use Harbor version pinned in the Dockerfile as the tag.
+**Step 1.** Build the Harbor container image using [the provided Dockerfile](harbor/Dockerfile). It includes the Harbor CLI, a Harbor job configuration, and an ACK adapter. Use the Harbor version as the container image tag. 
 
 ```bash
-docker build -t harbor:0.31.0 harbor
+docker build -f harbor/Dockerfile -t harbor-runner:0.31.0 .
 ```
 
 **Step 2.** Build the [trial image](environment/Dockerfile) with the tag in [task.toml](task/task.toml). It includes Codex CLI 0.180.0 and ripgrep for Linux AMD64 so Harbor can run the agent as UID 1000 without installing packages during a trial.
@@ -36,35 +34,52 @@ docker build -t harbor:0.31.0 harbor
 docker build -t environment:0.1.1 environment
 ```
 
-**Step 3.** Enable NextMode in this shell for the `uds tools` and `uds bundle` commands in UDS CLI v0.43.0. 
+**Step 3.** Enable NextMode in this Bash session. Check that the shell selects UDS CLI v0.43.0, which supports `sensitive()` in the [deployment configuration](harbor/config.uds.hcl).
 
 ```bash
 export CLI_FEATURES=NextMode=true
+type -a uds
+uds version
 ```
 
-**Step 4.** Create the Zarf package. Zarf uses [Kustomize](kustomization.yaml) to generate a ConfigMap from the job configuration, task and skill files. The package includes this ConfigMap, both images, the [network policy](network.yaml), the permissions and the Deployment.
+**Step 4.** Create the Zarf package. [Zarf](zarf.yaml) includes both images, the [Secret template](harbor/secret.yaml), the [Deployment](harbor/deployment.yaml) and a UDS Package for each namespace. Zarf applies the Deployment manifest directly.
+
+* The [runner Package](harbor/uds-package.yaml) exposes Harbor Viewer and lets the runner use the Kubernetes API to manage trial Pods.
+* The [trial Package](environment/uds-package.yaml) exposes no services. It allows Pods labeled `app: harbor-trial` to reach `api.openai.com` over TLS on port 443 through the UDS egress waypoint. [Harbor](harbor/harbor.yaml) runs these Pods with the [harbor-trial service account](environment/service-account.yaml) and leaves its Kubernetes token unmounted.
 
 ```bash
 uds tools zarf package create . --confirm
 ```
 
-**Step 5.** Create the UDS bundle from the new package. 
+**Step 5.** Create the UDS bundle. The [bundle definition](bundle.uds.hcl) includes the [values template](harbor/values.yaml) that maps `openai_api_key` to `openaiApiKey` at deployment.
 
 ```bash
 uds bundle create . --unsigned
 ```
 
-**Step 6.** Set the shell variable `version` to the bundle version. The baseline uses `0.1.0`. 
+**Step 6.** Select the bundle you just built. The version comes from [zarf.yaml](zarf.yaml) and must match the version and package filename in [bundle.uds.hcl](bundle.uds.hcl). The current version is `0.1.3`.
 
 ```bash
-version=0.1.0
+version=$(awk '$1 == "version:" {print $2; exit}' zarf.yaml)
 bundle="./uds-bundle-harbor-benchmark-amd64-${version}.tar.zst"
+ls -l "$bundle"
 ```
 
-**Step 7.** Deploy the corresponding bundle. Zarf creates the namespaces and installs the packaged resources. Kustomize includes a hash of the test files in the ConfigMap name. When those files change, Kubernetes replaces the runner Pod. Save the previous results before each deployment.
+**Step 7.** Deploy the bundle with the OpenAI API key. As in [Recipe 28](../recipe-28/README.md), UDS reads the entire file passed to `file()`. Copy only the key from `~/.env` into a temporary file beside `config.uds.hcl`. The subshell removes the file on exit. The `sensitive()` function masks the key in UDS diagnostics but does not encrypt it.
+
+If you are replacing an existing runner, save its results first. The runner reads the `model-keys` Secret when its Pod starts. Redeploying with a new key alone requires a runner restart.
 
 ```bash
-uds bundle deploy "$bundle" --skip-signature-verification --prompt
+(
+  set -e
+  source ~/.env
+  umask 077
+  set -C
+  printf '%s' "${OPENAI_API_KEY:?Set OPENAI_API_KEY in ~/.env}" > harbor/api.key
+  trap 'rm -f harbor/api.key' EXIT
+  uds bundle deploy "$bundle" --config harbor/config.uds.hcl \
+    --skip-signature-verification --prompt
+)
 ```
 
 **Step 8.** Wait for the runner and viewer to become ready.
@@ -73,9 +88,11 @@ uds bundle deploy "$bundle" --skip-signature-verification --prompt
 kubectl rollout status deployment/harbor-runner -n harbor --timeout=5m
 ```
 
-**Step 9.**  Confirm that the [UDS Package](uds-package.yaml) reports `Ready` and lists `harbor.uds.dev` as its endpoint.
+**Step 9.** Wait for both UDS Packages to report `Ready` before running trials. Only the runner Package should list an endpoint, `harbor.uds.dev`.
 
 ```bash
+kubectl wait -n harbor --for=jsonpath='{.status.phase}'=Ready package.uds.dev/harbor --timeout=5m
+kubectl wait -n harbor-trials --for=jsonpath='{.status.phase}'=Ready package.uds.dev/harbor-trials --timeout=5m
 kubectl get packages.uds.dev harbor -n harbor
 ```
 
@@ -85,57 +102,69 @@ For a browser on the Windows host, add the following line once to `C:\Windows\Sy
 127.0.0.1 harbor.uds.dev
 ```
 
-The tenant gateway routes HTTPS requests through the [viewer Service](service.yaml) to port 8080. The [viewer](viewer.py) reads the runner's jobs directory through a read-only mount. Anyone who can reach the gateway can view trial results without signing in. Use this configuration only on a trusted network.
+The [viewer container](harbor/deployment.yaml) runs Harbor’s built-in `harbor view` command on port 8080 with a read-only mount of the jobs directory. The [UDS Package](harbor/uds-package.yaml) routes selected GET requests through the [viewer Service](harbor/service.yaml). Anyone who can reach the gateway can read trial results and trajectories without signing in.
 
-**Step 10.** Display the job configuration that the runner received. Confirm that `environment` contains `import_path: nonroot_ack:NonRootACKEnvironment`. If you see `type: ack`, check that you rebuilt the UDS bundle in step 5 after creating the Zarf package in step 4 and deployed that bundle in step 7.
+Use this configuration only on a trusted network. The native viewer uses `--dangerously-allow-remote` and can launch commands if accessed directly. Keep port 8080 behind the gateway. The viewer receives neither the runner's API key nor its Kubernetes token.
+
+**Step 10.** Check the [job configuration](harbor/harbor.yaml) and confirm the runner received a nonempty API key without printing it. Look for `name: codex`, `model_name: openai/gpt-5.4-mini`, `skills: []` and `import_path: nonroot_ack:NonRootACKEnvironment`.
 
 ```bash
 kubectl exec -n harbor deployment/harbor-runner -- cat /opt/benchmark/harbor.yaml
+kubectl exec -n harbor deployment/harbor-runner -- \
+  sh -c 'test -n "$OPENAI_API_KEY" && echo "OPENAI_API_KEY is set"'
 ```
 
-**Step 11.** Run the test. 
+**Step 11.** Check the verifier with two built-in agents. Each command overrides the configured agent for one job. Neither agent calls OpenAI.
 
 ```bash
-kubectl exec -n harbor deployment/harbor-runner -- \
-  harbor run --config /opt/benchmark/harbor.yaml
+for agent in oracle nop; do
+  kubectl exec -n harbor deployment/harbor-runner -- \
+    harbor run --config /opt/benchmark/harbor.yaml --agent "$agent" || break
+done
 ```
 
-For version `0.1.0`, expect a reward of `1` for `oracle` and `0` for `nop`. A zero for `nop` means the verifier rejected the missing answer. Resolve any trial errors before you compare rewards.
+Expect a reward of `1` for `oracle`, which runs the [reference solution](task/solution/solve.sh), and `0` for `nop`, which leaves the task untouched. Check that both jobs have zero exceptions before running Codex.
 
-**Step 12.** Open [Harbor Viewer](https://harbor.uds.dev) and select the job that matches the timestamp in step 11. Select a row under **Rollouts** to see the trial's reward and timing. The baseline agents do not produce model trajectories. Some controls, such as **Delete**, remain visible even though the viewer blocks changes.
+**Step 12.** Run Codex with the smaller model and no skill. Each invocation creates a new job and can incur OpenAI charges.
 
-After the trials finish, run [save-results.sh](save-results.sh) before replacing the runner Pod. Use the bundle version from step 6.
+```bash
+model=openai/gpt-5.4-mini
+skills=()
+kubectl exec -n harbor deployment/harbor-runner -- \
+  harbor run --config /opt/benchmark/harbor.yaml \
+    --agent codex --model "$model" "${skills[@]}"
+```
+
+**Step 13.** Open [Harbor Viewer](https://harbor.uds.dev) and select the job that matches the timestamp in step 12. Under **Rollouts**, select the trial to inspect its reward, timing and trajectory. Check for exceptions before comparing rewards. The native UI shows controls such as **Delete** and **Launch**. The gateway blocks these actions and direct file downloads.
+
+**Step 14.** Repeat steps 12 and 13 for each remaining row. Replace the first two lines in step 12 with the assignments in the table. The model and skill apply to that invocation only. Keep the same deployment, task and verifier for all three runs.
+
+| Run | Model assignment | Skill assignment |
+| --- | --- | --- |
+| First | `model=openai/gpt-5.4-mini` | `skills=()` |
+| Second | `model=openai/gpt-5.4-mini` | `skills=(--skill /opt/benchmark/skills/count-errors)` |
+| Third | `model=openai/gpt-5.4` | `skills=(--skill /opt/benchmark/skills/count-errors)` |
+
+Compare the first two jobs to see how the reward changed when the [count-errors skill](skills/count-errors/SKILL.md) became available. Compare the last two to see how it changed with the model. Codex decides whether to use the skill. One run per configuration cannot establish an improvement.
+
+The viewer shows all jobs from the current Pod. Before replacing or deleting it, run [save-results.sh](save-results.sh) to save the jobs, raw logs and configurations in WSL. Each export creates a new directory under `~/harbor-results` and prints the path and rewards.
 
 ```bash
 ./save-results.sh "$version"
 ```
 
-Each run saves all jobs from the current Pod to a new directory under `~/harbor-results` in WSL and prints the directory path and rewards. The directory name includes the version and UTC timestamp. Earlier copies stay intact. Use the saved files to inspect raw logs and configurations after the Pod is gone.
-
-**Step 13.** Repeat steps 4 through 12 for each row in the table. Change the model and skill in [harbor.yaml](harbor.yaml) and keep the task, verifier and image tags unchanged. Model requests can incur charges.
-
-| Version | `model_name`          | `skills`                                     |
-| ------- | --------------------- | -------------------------------------------- |
-| `0.1.1` | `openai/gpt-5.4-mini` | `[]`                                         |
-| `0.1.2` | `openai/gpt-5.4-mini` | `[/opt/benchmark/skills/count-errors]`       |
-| `0.1.3` | `openai/gpt-5.4`      | `[/opt/benchmark/skills/count-errors]`       |
-
-Before the first run, [configure the OpenAI API key](codex/README.md#before-the-first-codex-run) and replace the `agents` list in `harbor.yaml` with the following configuration.
-
-```yaml
-agents:
-  - name: codex
-    model_name: openai/gpt-5.4-mini
-    skills: []
-```
-
-* Before step 4, set `metadata.version` in [zarf.yaml](zarf.yaml) and [bundle.uds.hcl](bundle.uds.hcl) to the row’s version. Update the package filename in `source` to match.
-* In step 6, set `version` to the same value.
-* In step 7, use the [Codex deployment command](codex/README.md#deploy-each-codex-version) to pass the key through UDS.
-
-Compare `0.1.1` with `0.1.2` to see how the reward changed when the [count-errors skill](skills/count-errors/SKILL.md) became available. Compare `0.1.2` with `0.1.3` to see how it changed with the model. Codex decides whether to use the skill, and one run per configuration cannot establish an improvement.
+When you change files copied by the [runner Dockerfile](harbor/Dockerfile), give the runner image a new tag in step 1, both containers in [deployment.yaml](harbor/deployment.yaml) and [zarf.yaml](zarf.yaml). Update the package and bundle versions and the package filename in [bundle.uds.hcl](bundle.uds.hcl). Repeat step 1 and steps 4 through 11. Changing only the model or selecting a skill already in the image requires no rebuild.
 
 ## Troubleshooting
+
+**UDS reports an unknown function named `sensitive`.** Check `type -a uds`. If Homebrew's v0.39.0 appears before v0.43.0 in `~/.local/bin`, select the newer installation in this shell and repeat step 3.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+hash -r
+```
+
+**Step 10 shows `oracle` and `nop` instead of Codex.** Check that the bundle selected in step 6 matches the package you built. Check the runner image tag, then repeat step 1 and steps 4 through 10 with the current files. An older `0.1.0` bundle contains the original baseline configuration.
 
 **Codex setup fails with `apt-get` and `Permission denied`.** Harbor installs dependencies when it cannot detect Codex. Check that the image from step 2 prints `codex-cli 0.180.0` and that the image tags in `zarf.yaml` and `task/task.toml` match. Rebuild the package and bundle after changing the image.
 
@@ -166,7 +195,7 @@ kubectl exec -n harbor deployment/harbor-runner -- \
   find /home/harbor/jobs -name exception.txt -print -exec tail -n 10 {} \;
 ```
 
-**The verifier reports `su: Authentication failure`.** Harbor 0.31.0 requests root to remove old reward files. The [ACK adapter](nonroot_ack.py) runs those commands as the trial user (UID 1000), who owns the files. Check that step 9 shows `import_path: nonroot_ack:NonRootACKEnvironment`. If it still shows `type: ack`, repeat steps 4 through 10 to package and deploy the adapter.
+**The verifier reports `su: Authentication failure`.** Harbor 0.31.0 requests root to remove old reward files. The [ACK adapter](harbor/nonroot_ack.py) runs those commands as the trial user (UID 1000), who owns the files. Check that step 10 shows `import_path: nonroot_ack:NonRootACKEnvironment`. If it still shows `type: ack`, rebuild the runner image with the adapter in step 1, then repeat steps 4 through 10 with the new tag.
 
 **Harbor cannot start a trial Pod.** Inspect the events in the trial namespace. For an image pull error, compare the tag in `task.toml` with the image in `zarf.yaml`.
 
@@ -175,7 +204,7 @@ kubectl get events -n harbor-trials --sort-by=.metadata.creationTimestamp
 kubectl get secret private-registry -n harbor-trials
 ```
 
-If Kubernetes reports a permissions error, inspect the RoleBinding for the runner.
+If Kubernetes reports a permissions error, check the [Role](environment/role.yaml) and [RoleBinding](environment/role-binding.yaml) that grant the runner access to trial Pods.
 
 ```bash
 kubectl describe rolebinding harbor-trials -n harbor-trials
@@ -191,7 +220,7 @@ uds bundle remove "$bundle" \
 unset CLI_FEATURES
 ```
 
-**Step 2.** Delete both dedicated namespaces. This removes any trial Pods left by interrupted jobs and the optional `model-keys` Secret.
+**Step 2.** Delete both dedicated namespaces. This removes any trial Pods left by interrupted jobs and the `model-keys` Secret.
 
 ```bash
 kubectl delete namespace harbor-trials harbor --ignore-not-found
@@ -199,11 +228,11 @@ kubectl delete namespace harbor-trials harbor --ignore-not-found
 
 **Step 3.** If you created an OpenAI API key for this recipe, revoke it.
 
-Remove the `harbor.uds.dev` entry from any hosts file you edited in step 8.
+Remove the `harbor.uds.dev` entry from any hosts file you edited in step 9.
 
 **Step 4.** Remove the local images and the archives for the selected version. Keep any archives you want to deploy again.
 
 ```bash
-docker image rm harbor:0.31.0 environment:0.1.1
+docker image rm harbor-runner:0.1.3 environment:0.1.1
 rm "zarf-package-harbor-benchmark-amd64-${version}.tar.zst" "$bundle"
 ```
