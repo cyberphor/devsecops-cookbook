@@ -8,7 +8,7 @@ tasks:
   - path: /opt/benchmark/task
 jobs_dir: /home/harbor/jobs
 environment:
-  import_path: nonroot_ack:NonRootACKEnvironment
+  import_path: adapter:NonRootACKEnvironment
   force_build: false
   kwargs:
     namespace: harbor-trials

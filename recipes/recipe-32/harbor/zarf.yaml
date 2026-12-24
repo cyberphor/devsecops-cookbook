@@ -1,0 +1,19 @@
+---
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: harbor
+  version: 0.31.0
+components:
+  - name: harbor
+    manifests:
+      - name: harbor
+        namespace: harbor
+        files:
+          - deployment.yaml
+          - service.yaml
+          - service-account.yaml
+          - uds-package.yaml
+    images:
+      - name: docker.io/library/harbor:0.31.0
+        source: daemon

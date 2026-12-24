@@ -1,0 +1,23 @@
+---
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: trial-task-01
+  version: 0.1.1
+components:
+  - name: trial
+    manifests:
+      - name: trials
+        namespace: harbor-trials
+        files:
+          - environment/role.yaml
+          - environment/role-binding.yaml
+          - environment/service-account.yaml
+          - environment/uds-package.yaml
+      - name: task
+        namespace: harbor
+        kustomize:
+          files: ["."]
+    images:
+      - name: docker.io/library/trial:0.1.1
+        source: daemon

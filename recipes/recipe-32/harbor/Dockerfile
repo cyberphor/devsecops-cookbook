@@ -6,12 +6,7 @@ RUN apt-get update && \
     python3 -m venv /opt/harbor && \
     pip install --no-cache-dir 'harbor==0.31.0' 'kubernetes==37.0.3' && \
     useradd --create-home --uid 1000 harbor
-COPY harbor/harbor.yaml harbor/nonroot_ack.py /opt/benchmark/
-COPY task/task.toml task/instruction.md /opt/benchmark/task/
-COPY environment/Dockerfile /opt/benchmark/task/environment/
-COPY --chmod=0555 task/solution/solve.sh /opt/benchmark/task/solution/
-COPY --chmod=0555 task/tests/test.sh /opt/benchmark/task/tests/
-COPY skills/count-errors/SKILL.md /opt/benchmark/skills/count-errors/
-RUN chmod -R a=rX /opt/benchmark
+COPY harbor.yaml adapter.py /opt/benchmark/
+RUN ln -s inputs/task /opt/benchmark/task && ln -s inputs/skills /opt/benchmark/skills
 USER 1000
 WORKDIR /home/harbor

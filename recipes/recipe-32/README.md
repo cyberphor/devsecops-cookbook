@@ -22,24 +22,85 @@ This recipe assumes the following:
 
 ## Recipe
 
-**Step 1.** Build the Harbor container image using [the provided Dockerfile](harbor/Dockerfile). It includes the Harbor CLI, a Harbor job configuration, and an ACK adapter. Use the Harbor version as the container image tag. 
+### Build and Deploy Harbor
 
-```bash
-docker build -f harbor/Dockerfile -t harbor-runner:0.31.0 .
-```
-
-**Step 2.** Build the [trial image](environment/Dockerfile) with the tag in [task.toml](task/task.toml). It includes Codex CLI 0.180.0 and ripgrep for Linux AMD64 so Harbor can run the agent as UID 1000 without installing packages during a trial.
-
-```bash
-docker build -t environment:0.1.1 environment
-```
-
-**Step 3.** Enable NextMode in this Bash session. Check that the shell selects UDS CLI v0.43.0, which supports `sensitive()` in the [deployment configuration](harbor/config.uds.hcl).
-
+**Step 1.** Enable NextMode for the UDS CLI. 
 ```bash
 export CLI_FEATURES=NextMode=true
-type -a uds
-uds version
+```
+
+**Step 2.** Build the Harbor container image using [the provided Dockerfile](harbor/Dockerfile). 
+Use the Harbor version as the container image tag. 
+
+```bash
+docker build \
+  -f harbor/Dockerfile \
+  -t harbor:0.31.0 \
+  harbor/
+```
+
+The Dockerfile includes the Harbor CLI, a Harbor job configuration, and an custom adapter for Harbor's backend. In the context of Harbor:
+* A task is an instruction, environment, and verifier
+* An environment is where to execute instruction
+* A verifier is a script that evaluates whether or not a task was completed
+* A trial is an agent's attempt to complete a task
+* A job is a collection of trials
+
+The custom adapter configures Harbor to perform tasks as the default user of the Harbor container. If we don't include this adapter, Harbor will attempt to perform tasks as root. This will conflict with how UDS implements security and therefore prevent Harbor from working. 
+
+**Step 3.** Build the Zarf package for the Harbor container image using [the provided Zarf manifest](harbor/zarf.yaml).
+
+```bash
+uds tools \
+  zarf package create harbor/ \
+    --output harbor/ \
+    --confirm
+```
+
+**Step 4.** Build the UDS bundle for the Harbor Zarf package using [the provided UDS manifest](harbor/zarf.yaml).
+
+```bash
+uds bundle create \
+  harbor/ \
+  --unsigned
+```
+
+**Step 5.** Deploy the UDS bundle.
+
+```bash
+uds bundle deploy \
+  harbor/uds-bundle-harbor-amd64-0.31.0.tar.zst \
+  --skip-signature-verification \
+  --prompt
+```
+
+**Step 6.** Add the domain name for your Harbor deployment to your DNS configuration. Below is an example of what it may need to look like. 
+
+```text
+127.0.0.1 harbor.uds.dev
+```
+
+**Step 7.** Verify Harbor is deployed. 
+
+```bash
+curl -fsS https://harbor.uds.dev/api/health && echo
+```
+
+You should get output similar to below. 
+
+```json
+{"status":"ok"}
+```
+
+### Build, Deploy, and Start the First Trial
+
+**Step 3.** Build the container image for the first trial using [the provided Dockerfile](tasks/task-01/0.1.0/environment/Dockerfile). A trial is an agent's attempt to complete a task. A task, in this context, includes an instruction, environment to execute the instruction, and verifier to evaluate whether or not the instruction was executed. 
+
+```bash
+docker build \
+  -f tasks/task-01/0.1.0/Dockerfile \
+  -t trial:0.1.0 \
+  tasks/task-01/0.1.0/
 ```
 
 **Step 4.** Create the Zarf package. [Zarf](zarf.yaml) includes both images, the [Secret template](harbor/secret.yaml), the [Deployment](harbor/deployment.yaml) and a UDS Package for each namespace. Zarf applies the Deployment manifest directly.
@@ -48,21 +109,28 @@ uds version
 * The [trial Package](environment/uds-package.yaml) exposes no services. It allows Pods labeled `app: harbor-trial` to reach `api.openai.com` over TLS on port 443 through the UDS egress waypoint. [Harbor](harbor/harbor.yaml) runs these Pods with the [harbor-trial service account](environment/service-account.yaml) and leaves its Kubernetes token unmounted.
 
 ```bash
-uds tools zarf package create . --confirm
+for package in . tasks/task-01/*/; do
+  (cd "$package" && uds tools zarf package create . --confirm) || break
+done
 ```
 
 **Step 5.** Create the UDS bundle. The [bundle definition](bundle.uds.hcl) includes the [values template](harbor/values.yaml) that maps `openai_api_key` to `openaiApiKey` at deployment.
 
 ```bash
-uds bundle create . --unsigned
+for package in . tasks/task-01/*/; do
+  (cd "$package" && uds bundle create . --unsigned) || break
+done
 ```
 
 **Step 6.** Select the bundle you just built. The version comes from [zarf.yaml](zarf.yaml) and must match the version and package filename in [bundle.uds.hcl](bundle.uds.hcl). The current version is `0.1.3`.
 
 ```bash
 version=$(awk '$1 == "version:" {print $2; exit}' zarf.yaml)
-bundle="./uds-bundle-harbor-benchmark-amd64-${version}.tar.zst"
-ls -l "$bundle"
+bundle="./uds-bundle-harbor-amd64-${version}.tar.zst"
+trial_version=0.1.0
+trial="tasks/task-01/$trial_version"
+trial_bundle="$trial/uds-bundle-trial-task-01-amd64-${trial_version}.tar.zst"
+ls -l "$bundle" "$trial_bundle"
 ```
 
 **Step 7.** Deploy the bundle with the OpenAI API key. As in [Recipe 28](../recipe-28/README.md), UDS reads the entire file passed to `file()`. Copy only the key from `~/.env` into a temporary file beside `config.uds.hcl`. The subshell removes the file on exit. The `sensitive()` function masks the key in UDS diagnostics but does not encrypt it.
@@ -79,6 +147,7 @@ If you are replacing an existing runner, save its results first. The runner read
   trap 'rm -f harbor/api.key' EXIT
   uds bundle deploy "$bundle" --config harbor/config.uds.hcl \
     --skip-signature-verification --prompt
+  uds bundle deploy "$trial_bundle" --skip-signature-verification --prompt
 )
 ```
 
@@ -86,6 +155,8 @@ If you are replacing an existing runner, save its results first. The runner read
 
 ```bash
 kubectl rollout status deployment/harbor-runner -n harbor --timeout=5m
+kubectl exec -n harbor deployment/harbor-runner -- \
+  timeout 180 sh -c 'until grep -Fxq "version = \"$1\"" /opt/benchmark/task/task.toml 2>/dev/null; do sleep 2; done' sh "$trial_version"
 ```
 
 **Step 9.** Wait for both UDS Packages to report `Ready` before running trials. Only the runner Package should list an endpoint, `harbor.uds.dev`.
@@ -169,7 +240,7 @@ hash -r
 **Codex setup fails with `apt-get` and `Permission denied`.** Harbor installs dependencies when it cannot detect Codex. Check that the image from step 2 prints `codex-cli 0.180.0` and that the image tags in `zarf.yaml` and `task/task.toml` match. Rebuild the package and bundle after changing the image.
 
 ```bash
-docker run --rm --network none environment:0.1.1 codex --version
+docker run --rm --network none "trial:$trial_version" codex --version
 ```
 
 The runner uses LiteLLM's bundled model cost map to avoid fetching pricing data from GitHub. Cost estimates reflect the pricing data shipped with the runner.
@@ -179,7 +250,7 @@ The runner uses LiteLLM's bundled model cost map to avoid fetching pricing data 
 ```bash
 kubectl get endpointslices -n harbor -l kubernetes.io/service-name=harbor-viewer
 curl --resolve harbor.uds.dev:443:127.0.0.1 https://harbor.uds.dev/api/health
-kubectl logs -n harbor deployment/harbor-runner -c viewer --tail=30
+kubectl logs -n harbor deployment/harbor-runner -c harbor --tail=30
 ```
 
 **The Harbor runner Pod stays in the Pending state.** Check the events for insufficient CPU or memory.
@@ -215,6 +286,7 @@ kubectl describe rolebinding harbor-trials -n harbor-trials
 **Step 1.** Remove the UDS bundle. This deletes the Pod and its local results.
 
 ```bash
+uds bundle remove "$trial_bundle" --skip-signature-verification --prompt
 uds bundle remove "$bundle" \
   --skip-signature-verification --prompt
 unset CLI_FEATURES
@@ -233,6 +305,7 @@ Remove the `harbor.uds.dev` entry from any hosts file you edited in step 9.
 **Step 4.** Remove the local images and the archives for the selected version. Keep any archives you want to deploy again.
 
 ```bash
-docker image rm harbor-runner:0.1.3 environment:0.1.1
-rm "zarf-package-harbor-benchmark-amd64-${version}.tar.zst" "$bundle"
+docker image rm "harbor:$version" "trial:$trial_version"
+rm "$trial/zarf-package-trial-task-01-amd64-${trial_version}.tar.zst" "$trial_bundle"
+rm "zarf-package-harbor-amd64-${version}.tar.zst" "$bundle"
 ```
