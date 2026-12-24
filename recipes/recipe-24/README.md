@@ -2,7 +2,7 @@
 
 ## Ingredients
 * [Install k3d](../setup/README.md#install-k3d)  
-* [Install UDS](../setup/README.md#install-uds)  
+* [Install UDS](../setup/README.md#install-the-uds-cli)
 * [Deploy UDS Core onto a Kubernetes Cluster](../recipe-23/README.md)  
 
 ## Recipe

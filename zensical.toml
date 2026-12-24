@@ -69,6 +69,7 @@ nav = [
       { "Deploy a Kubernetes Cluster Using k3d" = "recipe-21/README.md" },
     ] },
   ] },
+  { "Glossary" = "GLOSSARY.md" },
 ]
 
 [[project.theme.palette]]

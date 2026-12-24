@@ -8,9 +8,11 @@ configMapGenerator:
   - name: benchmark
     files:
       - harbor.yaml
+      - nonroot_ack.py
+      - viewer.py
       - task/task.toml
       - task/instruction.md
-      - task/environment/Dockerfile
+      - environment/Dockerfile
       - task/solution/solve.sh
       - task/tests/test.sh
       - skills/count-errors/SKILL.md

@@ -1,13 +1,14 @@
 ---
 agents:
-  - name: oracle
-  - name: nop
+  - name: codex
+    model_name: openai/gpt-5.4-mini
+    skills: []
 n_concurrent_trials: 1
 tasks:
   - path: /opt/benchmark/task
 jobs_dir: /home/harbor/jobs
 environment:
-  type: ack
+  import_path: nonroot_ack:NonRootACKEnvironment
   force_build: false
   kwargs:
     namespace: harbor-trials

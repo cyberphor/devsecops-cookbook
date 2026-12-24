@@ -13,18 +13,22 @@ spec:
       app: harbor-runner
   template:
     metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: harbor
       labels:
         app: harbor-runner
     spec:
+      automountServiceAccountToken: false
       serviceAccountName: harbor-runner
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: harbor
-          image: docker.io/library/harbor-benchmark:1.0.0
+          image: docker.io/library/harbor:0.31.0
           command: ["sleep", "infinity"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -37,6 +41,11 @@ spec:
             limits:
               cpu: "1"
               memory: 2Gi
+          env:
+            - name: LITELLM_LOCAL_MODEL_COST_MAP
+              value: "True"
+            - name: PYTHONPATH
+              value: /opt/benchmark
           envFrom:
             - secretRef:
                 name: model-keys
@@ -45,13 +54,69 @@ spec:
             - name: benchmark
               mountPath: /opt/benchmark
               readOnly: true
+            - name: jobs
+              mountPath: /home/harbor/jobs
+            - name: api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+        - name: viewer
+          image: docker.io/library/harbor:0.31.0
+          command: ["python", "-m", "uvicorn", "viewer:app", "--host", "0.0.0.0", "--port", "8080"]
+          workingDir: /opt/viewer
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: jobs
+              mountPath: /home/harbor/jobs
+              readOnly: true
+            - name: benchmark
+              mountPath: /opt/viewer/viewer.py
+              subPath: viewer.py
+              readOnly: true
       volumes:
+        - name: jobs
+          emptyDir: {}
+        - name: api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
         - name: benchmark
           configMap:
             name: benchmark
             items:
+              - key: viewer.py
+                path: viewer.py
               - key: harbor.yaml
                 path: harbor.yaml
+              - key: nonroot_ack.py
+                path: nonroot_ack.py
               - key: task.toml
                 path: task/task.toml
               - key: instruction.md

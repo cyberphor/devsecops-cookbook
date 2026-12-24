@@ -1,0 +1,1 @@
+openaiApiKey: '{{ .vars.openai_api_key }}'
