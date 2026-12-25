@@ -1,2 +1,3 @@
 api.key
 *.zst
+/tasks/task-01/*/harbor-task.yaml

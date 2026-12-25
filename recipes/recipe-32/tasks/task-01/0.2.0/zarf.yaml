@@ -1,0 +1,36 @@
+---
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: trial-task-01
+  version: 0.2.0
+components:
+  - name: trial
+    actions:
+      onCreate:
+        before:
+          - cmd: >-
+              kubectl create configmap harbor-task --namespace harbor
+              --from-file=task.toml
+              --from-file=instruction.md
+              --from-file=environment/Dockerfile
+              --from-file=environment/review.Dockerfile
+              --from-file=solution/solve.sh
+              --from-file=tests/test.sh
+              --from-file=environment/skills/review-dockerfile/SKILL.md
+              --dry-run=client -o yaml > harbor-task.yaml
+    manifests:
+      - name: trials
+        namespace: harbor-trials
+        files:
+          - environment/role.yaml
+          - environment/role-binding.yaml
+          - environment/service-account.yaml
+          - environment/uds-package.yaml
+      - name: task
+        namespace: harbor
+        files:
+          - harbor-task.yaml
+    images:
+      - name: docker.io/library/dockerfile-review:0.2.0
+        source: daemon

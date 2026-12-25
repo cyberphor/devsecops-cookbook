@@ -1,10 +1,10 @@
 schema_version = "1.4"
 
 [task]
-name = "cookbook/count-errors"
+name = "cookbook/review-dockerfile"
 version = "0.1.0"
 authors = []
-keywords = ["logs"]
+keywords = ["dockerfile", "security", "maintainability"]
 
 [verifier]
 timeout_sec = 60.0
@@ -13,7 +13,7 @@ timeout_sec = 60.0
 timeout_sec = 300.0
 
 [environment]
-docker_image = "docker.io/library/trial:0.1.0"
+docker_image = "docker.io/library/dockerfile-review:0.1.0"
 build_timeout_sec = 600.0
 cpus = 1
 memory_mb = 2048

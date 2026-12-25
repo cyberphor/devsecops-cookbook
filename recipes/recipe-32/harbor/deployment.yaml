@@ -75,6 +75,8 @@ spec:
                 path: task/instruction.md
               - key: Dockerfile
                 path: task/environment/Dockerfile
+              - key: review.Dockerfile
+                path: task/environment/review.Dockerfile
               - key: solve.sh
                 path: task/solution/solve.sh
                 mode: 0555
@@ -82,7 +84,7 @@ spec:
                 path: task/tests/test.sh
                 mode: 0555
               - key: SKILL.md
-                path: skills/count-errors/SKILL.md
+                path: skills/review-dockerfile/SKILL.md
         - name: jobs
           emptyDir: {}
         - name: api-access
