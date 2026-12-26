@@ -20,13 +20,13 @@ recipe-29/certs/
 nav = [
   { "Setup Guides" = "setup/README.md" },
   { "System Design" = [
-    { "Create a Data Flow Diagram using Markdown and Mermaid" = "recipe-08/README.md" },
+    { "Create a data flow diagram using Markdown and Mermaid" = "recipe-08/README.md" },
   ] },
   { "Application Development" = [
     { "Full-Stack Application with a Content Security Policy" = "recipe-18/README.md" },
     { "Deploy an OpenTelemetry Agent and OpenTelemetry Collector" = "recipe-09/README.md" },
     { "Add observability and security to an Azure Kubernetes Service (AKS) instance using OpenTelemetry and Elastic" = "recipe-10/README.md" },
-    { "Dashboards-as-Code Using Terraform, Azure, and Grafana" = "recipe-16/README.md" },
+    { "Dashboards-as-Code using Terraform, Azure, and Grafana" = "recipe-16/README.md" },
   ] },
   { "Agent Orchestration" = [
     { "Deploy kagent on k3d in WSL" = "recipe-27/README.md" },
@@ -34,7 +34,14 @@ nav = [
     { "Deploy an agent using kagent and UDS" = "recipe-29/README.md" },
     { "Troubleshoot a Helm chart using the kagent UI" = "recipe-30/README.md" },
     { "Deploy an autonomous software deployment engineer using kagent and UDS" = "recipe-31/README.md" },
-    { "Deploy Harbor on k3d in WSL using UDS" = "recipe-32/README.md" },
+    { "Evaluate agent skills using Harbor" = "recipe-32/README.md" },
+    { "Deploy Harbor on k3d in WSL using UDS" = "recipe-33/README.md" },
+    { "Evaluate agent skills using Harbor and UDS" = "recipe-34/README.md" },
+  ] },
+  { "Evaluating Agents" = [
+    { "Evaluate agent skills using Harbor" = "recipe-32/README.md" },
+    { "Deploy Harbor on k3d in WSL using UDS" = "recipe-33/README.md" },
+    { "Evaluate agent skills using Harbor and UDS" = "recipe-34/README.md" },
   ] },
   { "Continuous Integration" = [
     { "Create a CI/CD pipeline in Azure DevOps using Terraform, Ansible, and BASH" = "recipe-01/README.md" },

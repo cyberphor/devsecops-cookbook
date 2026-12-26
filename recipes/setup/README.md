@@ -326,3 +326,11 @@ node --version
 ```bash
 npm --version
 ```
+
+## Install uv
+
+**Step 1.** Run the command below. 
+
+```bash
+wget -qO- https://astral.sh/uv/install.sh | sh
+```
