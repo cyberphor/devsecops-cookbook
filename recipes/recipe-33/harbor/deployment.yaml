@@ -1,0 +1,96 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harbor
+  namespace: harbor
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: harbor
+      role: viewer
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: harbor
+      labels:
+        app: harbor
+        role: viewer
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: harbor
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: harbor
+          image: docker.io/library/harbor:0.31.0
+          command: ["harbor", "view", "/home/harbor/jobs"]
+          args: ["--jobs", "--host", "0.0.0.0", "--port", "8080", "--dangerously-allow-remote"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: LITELLM_LOCAL_MODEL_COST_MAP
+              value: "True"
+            - name: PYTHONPATH
+              value: /opt/benchmark
+          volumeMounts:
+            - name: inputs
+              mountPath: /opt/benchmark/inputs
+              readOnly: true
+            - name: jobs
+              mountPath: /home/harbor/jobs
+            - name: api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: inputs
+          configMap:
+            name: harbor
+            optional: true
+            items:
+              - key: task.toml
+                path: task/task.toml
+              - key: instruction.md
+                path: task/instruction.md
+              - key: Dockerfile
+                path: task/environment/Dockerfile
+              - key: review.Dockerfile
+                path: task/environment/review.Dockerfile
+              - key: solve.sh
+                path: task/solution/solve.sh
+                mode: 0555
+              - key: test.sh
+                path: task/tests/test.sh
+                mode: 0555
+        - name: jobs
+          emptyDir: {}
+        - name: api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace

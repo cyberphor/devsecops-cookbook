@@ -1,0 +1,16 @@
+---
+apiVersion: uds.dev/v1alpha1
+kind: Package
+metadata:
+  name: harbor-trials
+  namespace: harbor-trials
+spec:
+  network:
+    allow:
+      - direction: Egress
+        selector:
+          app: harbor-trial
+        serviceAccount: harbor-trial
+        remoteHost: api.openai.com
+        remoteProtocol: TLS
+        port: 443

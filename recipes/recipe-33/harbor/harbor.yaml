@@ -1,0 +1,32 @@
+---
+agents:
+  - name: codex
+    model_name: openai/gpt-5.4-mini
+    skills: []
+n_concurrent_trials: 1
+tasks:
+  - path: /opt/benchmark/task
+jobs_dir: /home/harbor/jobs
+environment:
+  import_path: adapter:NonRootACKEnvironment
+  force_build: false
+  kwargs:
+    namespace: harbor
+    image_pull_secret: private-registry
+    pod_overrides:
+      metadata:
+        labels:
+          app: harbor
+          role: trial
+      spec:
+        automountServiceAccountToken: false
+        containers:
+          - securityContext:
+              privileged: false
+              runAsUser: 1000
+              runAsNonRoot: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+              seccompProfile:
+                type: RuntimeDefault

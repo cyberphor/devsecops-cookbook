@@ -1,7 +1,7 @@
 # Initialize Zarf on a Kubernetes Cluster
 
 ## Ingredients
-* [Deploy a Kubernetes Cluster Using k3d](../recipe-22/README.md)  
+* [Deploy a Kubernetes Cluster Using k3d](../recipe-21/README.md)
 * [Install Zarf](../setup/README.md#install-zarf)  
 
 ## Recipe

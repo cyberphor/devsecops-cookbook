@@ -288,11 +288,14 @@ curl https://raw.githubusercontent.com/kagent-dev/kagent/refs/heads/main/scripts
 kagent version
 ```
 
-## Install UDS
+## Install the UDS CLI
+
 ```bash
-wget -O uds https://github.com/defenseunicorns/uds-cli/releases/download/v0.35.1/uds-cli_v0.35.1_Linux_amd64 &&\
-chmod +x uds &&\
+UDS_VERSION=$(curl -fsSL https://api.github.com/repos/defenseunicorns/uds-cli/releases/latest | jq -er '.tag_name') && \
+wget -O uds "https://github.com/defenseunicorns/uds-cli/releases/download/${UDS_VERSION}/uds-cli_${UDS_VERSION}_Linux_amd64" && \
+chmod +x uds && \
 sudo mv uds /usr/local/bin/
+uds version
 ```
 
 ## Install NVM
@@ -322,4 +325,12 @@ node --version
 **Step 3.** To confirm what version of NPM and NPX are installed, enter the command below. 
 ```bash
 npm --version
+```
+
+## Install uv
+
+**Step 1.** Run the command below. 
+
+```bash
+wget -qO- https://astral.sh/uv/install.sh | sh
 ```

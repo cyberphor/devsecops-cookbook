@@ -23,7 +23,11 @@ Server Version: v1.34.0
 ```
 
 ## Cleaning Up
-Text goes here.
+If you no longer need the cluster, delete it.
+
+```bash
+kind delete cluster --name demo-cluster
+```
 
 ## References
 **kind: Local Registry**  

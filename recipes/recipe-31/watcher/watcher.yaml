@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    pepr.dev/description: Send squidfall deployment events to kagent
+  labels:
+    app: pepr-squidfall-watcher
+    pepr.dev/controller: watcher
+    pepr.dev/uuid: squidfall
+  name: pepr-squidfall-watcher
+  namespace: pepr-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pepr-squidfall-watcher
+      pepr.dev/controller: watcher
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: pepr-squidfall-watcher
+        pepr.dev/controller: watcher
+    spec:
+      containers:
+        - env:
+            - name: PEPR_WATCH_MODE
+              value: 'true'
+            - name: PEPR_PRETTY_LOG
+              value: 'false'
+            - name: LOG_LEVEL
+              value: info
+          image: docker.io/library/squidfall-pepr:1
+          imagePullPolicy: Never
+          livenessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 3000
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          name: watcher
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 3000
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          resources:
+            limits:
+              memory: 512Mi
+              cpu: 500m
+            requests:
+              memory: 256Mi
+              cpu: 200m
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsGroup: 65532
+            runAsNonRoot: true
+            runAsUser: 65532
+          startupProbe:
+            failureThreshold: 3
+            httpGet:
+              path: /healthz
+              port: 3000
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          volumeMounts:
+            - mountPath: /etc/certs
+              name: tls-certs
+              readOnly: true
+            - name: module
+              mountPath: /app/events.js
+              subPath: events.js
+              readOnly: true
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+      serviceAccountName: pepr-squidfall
+      terminationGracePeriodSeconds: 5
+      volumes:
+        - name: tls-certs
+          secret:
+            secretName: pepr-squidfall-tls
+        - name: module
+          configMap:
+            name: pepr-squidfall-code

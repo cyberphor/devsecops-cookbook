@@ -1,0 +1,4 @@
+apiVersion: v2
+name: squidfall-demo
+description: Helm replica count exercise for Recipe 31
+version: 0.1.0

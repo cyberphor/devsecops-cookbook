@@ -1,0 +1,53 @@
+{
+  "name": "squidfall-events",
+  "version": "0.0.1",
+  "description": "Send squidfall deployment events to kagent",
+  "keywords": [
+    "pepr",
+    "k8s",
+    "policy-engine",
+    "pepr-module",
+    "security"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pepr": {
+    "uuid": "squidfall",
+    "onError": "reject",
+    "webhookTimeout": 10,
+    "customLabels": {
+      "namespace": {
+        "pepr.dev": ""
+      }
+    },
+    "alwaysIgnore": {
+      "namespaces": []
+    },
+    "admission": {
+      "alwaysIgnore": {
+        "namespaces": []
+      }
+    },
+    "watch": {
+      "alwaysIgnore": {
+        "namespaces": []
+      }
+    },
+    "includedFiles": [],
+    "env": {}
+  },
+  "dependencies": {
+    "pepr": "2.0.0",
+    "undici": "^7.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "typescript": "^5.8.3"
+  },
+  "overrides": {
+    "js-yaml@5.2.3": "5.6.1",
+    "undici@8.10.0": "8.14.1",
+    "minimatch@10.2.6": "11.0.19"
+  }
+}

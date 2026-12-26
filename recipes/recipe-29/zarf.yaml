@@ -1,0 +1,30 @@
+---
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: deployment-engineer
+  version: 1.0.1
+components:
+  - name: runtime
+    actions:
+      onDeploy:
+        before:
+          - cmd: kubectl get secret deployment-engineer-openai -n kagent -o name
+    manifests:
+      - name: runtime
+        namespace: kagent
+        enableTemplating: true
+        files:
+          - runtime.yaml
+  - name: agent
+    manifests:
+      - name: agent
+        namespace: kagent
+        files:
+          - agent.yaml
+    actions:
+      onDeploy:
+        onSuccess:
+          - cmd: |
+              kubectl wait -n kagent --for=condition=Ready \
+                agents.api.kagent.dev/deployment-engineer --timeout=5m
