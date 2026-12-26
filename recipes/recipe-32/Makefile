@@ -75,6 +75,16 @@ run: check-openai-api check-metadata
 	harbor run -p $(TASK_PATH) -a $(HARNESS) -m "$(MODEL_PROVIDER)/$(MODEL)" --ak version=$(HARNESS_VERSION)
 
 # ---------------------------------------------------------
+# View the jobs ran thus far
+# ---------------------------------------------------------
+
+.PHONY: view
+.SILENT: view
+
+view:
+	harbor view ./jobs
+
+# ---------------------------------------------------------
 # Clean
 # ---------------------------------------------------------
 

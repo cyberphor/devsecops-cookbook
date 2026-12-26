@@ -155,23 +155,49 @@ def test_key_format() -> None:
 **Step 11.** Validate the task using the built-in "Oracle" agent built into Harbor. The Oracle agent should earn a reward of 1. 
 
 ```bash
-harbor run -p review-dockerfiles -a oracle
+harbor run \
+    --job-name oracle \
+    -p review-dockerfiles \
+    -a oracle
 ```
 
 **Step 12.** Validate the task using the built-in "NOP" agent built into Harbor. The NOP agent should earn a reward of 0. 
 
 ```bash
-harbor run -p review-dockerfiles -a nop
+harbor run \
+    --job-name nop-no-skill \
+    -p review-dockerfiles \
+    -a nop
 ```
 
 **Step 13.** Evaluate how well Codex (version `0.180.0`) equipped with GPT 6 Luna is able to perform using no agent skills. 
 
 ```bash
-harbor run -p review-dockerfiles -a codex --ak version=0.180.0 -m openai/gpt-6-luna 
+harbor run \
+    --job-name codex-gpt-6-luna-no-skill \
+    -p review-dockerfiles \
+    -a codex \
+    --ak version=0.180.0 \
+    -m openai/gpt-6-luna \
+    -k 10
 ```
 
-**Step 14.** If you want to see the raw traces generated, look at the file called `codex.txt` file under a directory similar to the following `jobs/<date_time>/review-dockerfiles__<trial_id>/agent/`. Alternatively, enter the command below and opening your browser to the link it produces to use the UI provided by Harbor. 
+**Step 14.** If you want to see the raw traces generated thus far, look at the file called `codex.txt` file under a directory similar to the following `jobs/<job-name>/review-dockerfiles__<trial_id>/agent/`. Alternatively, enter the command below and opening your browser to the link it produces to use the UI provided by Harbor. 
 
 ```bash
 harbor view ./jobs
+```
+
+**Step 15.** Evaluate how well Codex (version `0.180.0`) equipped with GPT 6 Luna is able to perform using version `0.1.0` of the provided agent skill. 
+
+```bash
+SKILL_SET_VERSION=0.1.0
+harbor run \
+    --job-name codex-gpt-6-luna-skill-$SKILL_SET_VERSION \
+    -p review-dockerfiles \
+    -a codex \
+    --ak version=0.180.0 \
+    -m openai/gpt-6-luna \
+    -k 10 \
+    --skill ./skills/$SKILL_SET_VERSION
 ```
