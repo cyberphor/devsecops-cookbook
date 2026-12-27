@@ -34,12 +34,9 @@ nav = [
     { "Deploy an agent using kagent and UDS" = "recipe-29/README.md" },
     { "Troubleshoot a Helm chart using the kagent UI" = "recipe-30/README.md" },
     { "Deploy an autonomous software deployment engineer using kagent and UDS" = "recipe-31/README.md" },
-    { "Evaluate agent skills using Harbor" = "recipe-32/README.md" },
-    { "Deploy Harbor on k3d in WSL using UDS" = "recipe-33/README.md" },
-    { "Evaluate agent skills using Harbor and UDS" = "recipe-34/README.md" },
   ] },
   { "Evaluating Agents" = [
-    { "Evaluate agent skills using Harbor" = "recipe-32/README.md" },
+    { "Develop and evaluate agent benchmarks and skills using Harbor" = "recipe-32/README.md" },
     { "Deploy Harbor on k3d in WSL using UDS" = "recipe-33/README.md" },
     { "Evaluate agent skills using Harbor and UDS" = "recipe-34/README.md" },
   ] },

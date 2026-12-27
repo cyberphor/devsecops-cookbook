@@ -2,7 +2,7 @@ schema_version = "1.4"
 artifacts = []
 
 [task]
-name = "deathlabs/review-dockerfiles"
+name = "deathlabs/runs-as-root"
 version = "1.0.0"
 description = ""
 authors = []
