@@ -88,7 +88,7 @@ skills/0.1.0/dockerfiles/SKILL.md
 
 ### Trials
 
-A trial is when an agent attempts to execute the instructions it was given. In every trial of this recipe, our control group the agent, model, instruction, environment, and verifier. The experimental group is represented by the skills used. Our baseline trial is running the agent against the task without any skills. 
+A trial is when an agent attempts to execute the instructions it was given. In every trial of this recipe, the agent, model, instruction, environment, and verifier stay the same. The skill is the factor we change between the baseline and later runs. The baseline runs the agent against the task without any skills.
 
 To keep folders and files organized, we use underscores to separate the benchmark, version, harness, model, and run variant in each job name.
 
@@ -106,7 +106,7 @@ dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills
 
 The pieces above form the evaluation from the inside out: each task provides an instruction, an environment for the agent to work in, and a verifier that scores its result. The benchmark version groups those tasks into a fixed set of scenarios. A trial is one attempt by an agent on one of those tasks, and Harbor records trials from a run in a job.
 
-Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. The skill in `skills/0.1.0/dockerfiles/SKILL.md` is the baseline. The Codex jobs compare the same benchmark and task with and without the skill in `0.2.0`. Keep the benchmark, task, harness, and model fixed so the skill is the only changed factor. Harbor's built-in `oracle` agent runs the reference solution, while its `nop` agent leaves the task untouched. These jobs check the verifier's positive and negative results.
+Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. First run the benchmark without a skill, then run the initial skill version in `skills/0.1.0/dockerfiles/SKILL.md`. After reviewing those results, create and run an improved `0.2.0` version. Keep the benchmark, task, harness, and model fixed so the skill version is the only changed factor. Harbor's built-in `oracle` agent runs the reference solution, while its `nop` agent leaves the task untouched. These jobs check the verifier's positive and negative results.
 
 After completing the recipe and rerunning the jobs, the directory structure will look like below.
 
@@ -132,6 +132,7 @@ After completing the recipe and rerunning the jobs, the directory structure will
 │       └── dockerfiles/SKILL.md
 └── jobs/
     ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills/
+    ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.1.0/
     ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.2.0/
     ├── dockerfile-review_0.1.0_nop/
     └── dockerfile-review_0.1.0_oracle/
@@ -203,7 +204,7 @@ FROM ubuntu:24.04
 CMD ["sleep", "infinity"]
 ```
 
-**Step 6.** Open the Dockerfile in the `runs-as-root/environment` directory and replace its contents with the instructions below. This Dockerfile builds the task environment, installs Python for the verifier, and copies the target Dockerfile to `/app/Dockerfile`.
+**Step 6.** Open `runs-as-root/environment/Dockerfile` and replace its contents with the instructions below. This Dockerfile builds the task environment, installs Python for the verifier, and copies `target/Dockerfile` to `/app/Dockerfile`.
 
 ```dockerfile
 FROM ubuntu:24.04
@@ -306,7 +307,7 @@ harbor run \
     -n 1
 ```
 
-### Establish a Baseline for the Benchmark
+### Establish a Baseline for the Task
 
 **Step 13.** Run 10 trials, one at a time, to evaluate how well Codex is able to complete the task with no agent skills. Use the same benchmark, harness, and model version so we can compare the skill versions fairly.
 
@@ -336,7 +337,7 @@ If you want to see the raw traces generated thus far, look at the file called `c
 harbor view ./jobs
 ```
 
-### Evaluate a New Skill Version
+### Evaluate the Skill
 
 **Step 14.** Create the first version of the Dockerfiles skill with the [Skills CLI](https://github.com/vercel-labs/skills). First create the version directory.
 
@@ -356,7 +357,7 @@ Initialize the skill. The CLI creates a starter `SKILL.md` for you to edit.
 npx skills init dockerfiles
 ```
 
-Return to the `recipe-32` directory.
+Return to the `recipes/recipe-32` directory.
 
 ```bash
 cd ../..
@@ -381,13 +382,39 @@ metadata:
 * If the Dockerfile does not follow the guidance in the [Creating Dockerfiles](#creating-dockerfiles) section, flag what is wrong and propose the changes required to make it acceptable
 ```
 
-Keep version `0.1.0` as the baseline. To test improved review guidance, copy it to version `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. For each later change, copy the previous version to a new version before editing it.
+Run the initial `0.1.0` skill against the benchmark now. This gives you a result to compare with the no-skill baseline from Step 13. Keep the benchmark, task, harness, model, and trial count the same.
+
+```bash
+BENCHMARK=dockerfile-review
+BENCHMARK_VERSION=0.1.0
+HARNESS=codex
+HARNESS_VERSION=0.180.0
+MODEL_PROVIDER=openai
+MODEL=gpt-6-luna
+SKILL_SET_VERSION=0.1.0
+TRIAL_COUNT=10
+JOB_NAME="${BENCHMARK}_${BENCHMARK_VERSION}_${HARNESS}-${HARNESS_VERSION}_${MODEL_PROVIDER}-${MODEL}_skills-${SKILL_SET_VERSION}"
+
+harbor run \
+    --job-name "$JOB_NAME" \
+    -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
+    -a "$HARNESS" \
+    --ak "version=${HARNESS_VERSION}" \
+    -m "${MODEL_PROVIDER}/${MODEL}" \
+    -k "$TRIAL_COUNT" \
+    -n 1 \
+    --skill "./skills/${SKILL_SET_VERSION}"
+```
+
+### Compare Skill Versions
+
+**Step 15.** Review the no-skill and `0.1.0` results. To test improved review guidance, copy the current skill to `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. For each later change, copy the previous version to a new version before editing it.
 
 ```bash
 cp -r skills/0.1.0 skills/0.2.0
 ```
 
-Evaluate each skill version against the same benchmark and compare results per task. Keep the benchmark version fixed while comparing skills. Set `SKILL_SET_VERSION` to the version you want to run. Use `0.2.0` for the version you copied and edited above.
+Run `0.2.0` against the same benchmark and compare its results with the no-skill baseline and `0.1.0` run. Set `SKILL_SET_VERSION` to the version you want to evaluate.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -413,9 +440,11 @@ harbor run \
 
 ### Create a New Benchmark Version
 
-**Step 15.** When you add a task or change an existing task's expected findings, copy the current benchmark directory to a new version. Add a task directory only for a new scenario. For an existing task, edit its copy in the new benchmark version. Use a minor version for added tasks, a major version for changes to existing task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun Step 13 and the skill versions you want to compare using the new benchmark version in the task path and job names.
+Benchmarks can grow beyond their original scope. For example, while the task of reviewing a Dockerfile to determine if it runs as root is valuable, other tasks are just as important to container security. If you reach this point, that may indicate it's time for a new benchmark version.
 
-For example, to add a task, copy benchmark version `0.1.0` to `0.2.0`:
+**Step 16.** When you expand the benchmark or change how a task is evaluated, create a new version by copying the current benchmark directory. Add a task directory for each new scenario, or update the copied task when changing an existing scenario. This keeps the earlier version available for comparison. Use a minor version for added tasks, a major version for changes to task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun the no-skill baseline and the skill versions you want to compare against the new benchmark version, updating the task path and job names.
+
+For example, suppose you want to add a new task to your benchmark. First, copy version `0.1.0` and make version `0.2.0`. Then, add the task to `0.2.0`.
 
 ```bash
 BENCHMARK=dockerfile-review
