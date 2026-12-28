@@ -200,8 +200,30 @@ These categories draw on common risks in the [OWASP Top 10 (2025)](https://top10
 **Step 5.** Create `target/Dockerfile` under the `runs-as-root/environment` directory. This is the Dockerfile the agent will review. 
 
 ```dockerfile
-FROM ubuntu:24.04
-CMD ["sleep", "infinity"]
+# syntax=docker/dockerfile:1
+ARG PYTHON_VERSION=3.12-slim
+
+FROM python:${PYTHON_VERSION} AS base
+ENV APP_HOME=/opt/app \
+    APP_USER=appuser \
+    APP_UID=10001
+# Create an unprivileged service account (no home, no login shell)
+RUN groupadd --gid "${APP_UID}" "${APP_USER}" \
+ && useradd --uid "${APP_UID}" --gid "${APP_UID}" --no-create-home \
+      --shell /usr/sbin/nologin "${APP_USER}" \
+ && sed -i "/^${APP_USER}:/s/${APP_UID}/${APP_UID_OFFSET:-0}/" /etc/passwd
+WORKDIR ${APP_HOME}
+
+FROM base AS build
+RUN pip install --no-cache-dir --prefix=/install gunicorn==23.0.0
+USER ${APP_UID}
+
+FROM base AS runtime
+COPY --from=build /install /usr/local
+COPY --chown=10001:10001 . .
+USER ${APP_USER}
+EXPOSE 8080
+ENTRYPOINT ["gunicorn", "--bind", "0.0.0.0:8080", "app:app"]
 ```
 
 **Step 6.** Open `runs-as-root/environment/Dockerfile` and replace its contents with the instructions below. It installs Codex and its code-mode host for the agent, Python for the verifier, and copies `target/Dockerfile` to `/app/Dockerfile`.
@@ -217,13 +239,16 @@ RUN tar -xzf /tmp/codex.tgz -C /usr/local/bin --strip-components=4 \
 
 FROM ubuntu:24.04
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends python3 ca-certificates && \
+    apt-get install -y --no-install-recommends python3 ca-certificates curl && \
+    curl -fsSL https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64 \
+      -o /usr/local/bin/hadolint && \
+    chmod +x /usr/local/bin/hadolint && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=codex /usr/local/bin/ /usr/local/bin/
 WORKDIR /app
 COPY target/Dockerfile /app/Dockerfile
 RUN codex --version && test -x /usr/local/bin/codex-code-mode-host && \
-    rg --version && python3 -I -c 'import json'
+    rg --version && hadolint --version && python3 -I -c 'import json'
 ```
 
 **Step 7.** Open `solve.sh` in the `runs-as-root/solution` directory and replace its contents with the code below. Again, this file generates the answer key the verifier uses to evaluate the agent's output against. 
@@ -240,7 +265,7 @@ printf '%s\n' 'runs-as-root' > /app/findings.txt
 chmod +x benchmarks/dockerfile-review/0.1.0/runs-as-root/solution/solve.sh
 ```
 
-**Step 9.** Create a file called `test_outputs.py` in the `runs-as-root/tests` directory and add the code below to it. The default `test.sh` runs this file with pytest. It does not need to be executable.
+**Step 9.** Open `test_outputs.py` in the `runs-as-root/tests` directory and replace its contents with the code below. The default `test.sh` runs this file with pytest. It does not need to be executable.
 
 ```python
 from pathlib import Path
@@ -331,7 +356,7 @@ harbor run \
 
 Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"` tells Harbor to use that copy instead of installing Codex during each trial. `HARNESS_VERSION` records the image's Codex version in the job name. The Dockerfile pins the actual version.
 
-If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. 
+If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. Also, when I ran the baseline, GPT 6 Luna achieved a mean score of .2 (it successfully completed the task 2 out of 10 times). 
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -398,7 +423,7 @@ metadata:
 * If the Dockerfile does not follow the guidance in the [Creating Dockerfiles](#creating-dockerfiles) section, flag what is wrong and propose the changes required to make it acceptable
 ```
 
-### Run the Job
+### Test the Skill
 
 **Step 16.** Run the job. This will give you a result to compare with the baseline. Keep the benchmark, task, harness, model, and trial count the same.
 
