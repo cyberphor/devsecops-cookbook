@@ -55,7 +55,7 @@ benchmarks/dockerfile-review/0.1.0/
 
 ### Tasks
 
-A task consists of an instruction, an environment, and a verifier. In this recipe, the agent reviews a Dockerfile and reports whether it runs as root.
+A task consists of an instruction, an environment, and a verifier. In this recipe, the agent reviews a Dockerfile and reports whether it runs as root or not.
 
 Harbor has two built-in agents: `oracle` and `nop`. The `oracle` agent runs `solution/solve.sh`. The `nop` agent does nothing. The purpose of `nop` is to make sure "doing nothing" does not produce the same score as an agent that generates the correct answer (i.e., produces the same result as `solution/solve.sh`). 
 
@@ -63,7 +63,7 @@ When `tests/test.sh` runs, it invokes `tests/test_outputs.py` to verify that the
 
 `instruction.md` tells the agent what to do and how to report. It is essentially a prompt file. 
 
-`environment/Dockerfile` builds the container where the agent will attempt to execute the instructions it will be given. In this recipe, `environment/Dockerfile` copies `environment/target/Dockerfile` into its container image so the agent is able to see and review it. If the task involved doing something else, this second Dockerfile would not be copied. But, if you wanted to evaluate other tasks (ex: building a frontend that implements a specific Material UI theme provider), `environment` is the folder that would need to include the data, files, and/or links required to complete the task. 
+`environment/Dockerfile` builds the container where the agent will attempt to execute the instructions it will be given. In this recipe, `environment/Dockerfile` copies `environment/target/Dockerfile` into its container image so the agent is able to see and review it. If the task involved doing something else, this second Dockerfile would not be copied. But, if you wanted to evaluate other tasks (ex: building a frontend that implements a specific Material UI theme provider), `environment` is the folder that would need to include the data, files, and/or links required to complete that task.
 
 ```text
 benchmarks/dockerfile-review/0.1.0/runs-as-root/
@@ -80,7 +80,7 @@ benchmarks/dockerfile-review/0.1.0/runs-as-root/
 
 ### Skills
 
-A skill is a folder that contains a Markdown file with instructions for completing a task. It may also include scripts, reference materials, and templates. In this recipe, we first run the task without skills and then add a skill. The goal is to see whether the skill improves the agent's performance on the benchmark.
+A skill is a folder that contains a Markdown file with instructions for completing a task. It may also include scripts, reference materials, and templates. In this recipe, we first run the task without skills to establish a baseline. Then, we run the task multiple times using different versions of a skill to see whether each skill version improves the agent's performance or not.
 
 ```text
 skills/0.1.0/dockerfiles/SKILL.md
@@ -106,7 +106,7 @@ dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills
 
 The pieces above form the evaluation from the inside out: each task provides an instruction, an environment for the agent to work in, and a verifier that scores its result. The benchmark version groups those tasks into a fixed set of scenarios. A trial is one attempt by an agent on one of those tasks, and Harbor records trials from a run in a job.
 
-Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. First run the benchmark without a skill, then run the initial skill version in `skills/0.1.0/dockerfiles/SKILL.md`. After reviewing those results, create and run an improved `0.2.0` version. Keep the benchmark, task, harness, and model fixed so the skill version is the only changed factor. Harbor's built-in `oracle` agent runs the reference solution, while its `nop` agent leaves the task untouched. These jobs check the verifier's positive and negative results.
+Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. We’ll first check the verifier with Harbor’s `oracle` agent, which runs the reference solution, and its `nop` agent, which leaves the task untouched. Then we’ll run Codex without a skill, followed by the initial skill in `skills/0.1.0/dockerfiles/SKILL.md`. After reviewing those results, we’ll create and run an improved `0.2.0` skill. We’ll keep the benchmark, task, harness, and model fixed across the Codex runs so the skill version is the only changed factor.
 
 After completing the recipe and rerunning the jobs, the directory structure will look like below.
 
@@ -156,7 +156,7 @@ source ~/.env
 
 ### Define a Task
 
-**Step 3.** Init the first task in the benchmark. Think of each task as one variation of the scenario you're evaluating. This benchmark focuses on Dockerfile reviews, so the first task checks whether the agent catches a Dockerfile that runs as root. Start with one task and compare agent configurations (harness, model, and skill). Once you find a configuration that handles it reliably, add another scenario as another task. If you update the agent, rerun the same task to see what changed.
+**Step 3.** Init the first task in the benchmark. Think of each task as one variation of the scenario you're evaluating. Again, this benchmark focuses on Dockerfile reviews, so the first task checks whether the agent catches a Dockerfile that runs as root.
 
 Harbor names each task in `org/name` format. Use `--tasks-dir` to place it under the benchmark version directory. Add later task directories alongside it. We set `--verifier-mode` to `shared` so the verifier uses the same container image as the agent being evaluated.
 
@@ -177,7 +177,7 @@ Next steps:
 - Fill out the solution: benchmarks/dockerfile-review/0.1.0/runs-as-root/solution/solve.sh
 ```
 
-**Step 4.** Open `instruction.md` in the `runs-as-root` directory and add the text below to it. The instruction tells the agent to review `/app/Dockerfile` and save its findings to `/app/findings.txt`, one ID per line.
+**Step 4.** Open `instruction.md` in the `runs-as-root` directory and add the text below to it. The instruction tells the agent to review `/app/Dockerfile` and save its findings to `/app/findings.txt`, one ID per line. If you're in the process of adding a second task to the benchmark this text would be different and align with that task.
 
 ```text
 Review `/app/Dockerfile` for security issues. Save finding IDs to `/app/findings.txt`, one per line, in alphabetical order. Do not include explanations or other text.
@@ -240,20 +240,7 @@ printf '%s\n' 'runs-as-root' > /app/findings.txt
 chmod +x benchmarks/dockerfile-review/0.1.0/runs-as-root/solution/solve.sh
 ```
 
-**Step 9.** Open `test.sh` in the `runs-as-root/tests` directory and replace its contents with the code below.
-
-```bash
-#!/bin/bash
-
-if python3 /tests/test_outputs.py
-then
-  echo 1 > /logs/verifier/reward.txt
-else
-  echo 0 > /logs/verifier/reward.txt
-fi
-```
-
-**Step 10.** Create a file called `test_outputs.py` in the `runs-as-root/tests` directory and add the code below to it. It does not need to be made executable because the `test.sh` script in the `runs-as-root/tests` directory explicitly invokes it using the correct interpreter.
+**Step 9.** Create a file called `test_outputs.py` in the `runs-as-root/tests` directory and add the code below to it. The default `test.sh` runs this file with pytest. It does not need to be executable.
 
 ```python
 from pathlib import Path
@@ -261,7 +248,14 @@ from pathlib import Path
 
 def read_findings() -> list[str]:
     findings_file = Path("/app/findings.txt")
-    return [line.strip() for line in findings_file.read_text().splitlines() if line.strip()]
+    contents = findings_file.read_text()
+    lines = contents.splitlines()
+    findings: list[str] = []
+    for line in lines:
+        finding = line.strip()
+        if finding:
+            findings.append(finding)
+    return findings
 
 
 def test_findings_file_exists() -> None:
@@ -279,22 +273,17 @@ def test_expected_findings_are_reported() -> None:
     """Test that the report matches the expected findings."""
     assert read_findings() == ["runs-as-root"]
 
-
-if __name__ == "__main__":
-    test_findings_file_exists()
-    test_finding_ids_are_sorted_and_unique()
-    test_expected_findings_are_reported()
 ```
 
-### Validate the Task
+### Build the Environment
 
-**Step 11.** Set `docker_image` in the existing `[environment]` section of `runs-as-root/task.toml` to the image reference you will build. Keep the other environment settings in that section.
+**Step 10.** Append the setting below to the existing `[environment]` section of `runs-as-root/task.toml`. It identifies the container image tag that represents the task environment. If you change the task or environment, increment the tag (e.g., to `0.2.0`) and update the `docker_image` value accordingly.
 
 ```toml
 docker_image = "harbor-env-dockerfile-review:0.1.0"
 ```
 
-Build the task image using the Dockerfile. Harbor will use this prebuilt image for each trial instead of running a Docker build during environment startup.
+**Step 11.** Build the container image that represents the task environment. Harbor will use this prebuilt image for each trial instead of running a Docker build during environment startup.
 
 ```bash
 IMAGE=harbor-env-dockerfile-review:0.1.0
@@ -306,16 +295,9 @@ docker build \
   "${TASK_DIR}/environment/"
 ```
 
-Check that the image contains the expected tools.
+### Validate the Task
 
-```bash
-docker run --rm --network none "$IMAGE" sh -lc \
-  'codex --version && test -x /usr/local/bin/codex-code-mode-host && rg --version && python3 --version'
-```
-
-If you change the task environment or its Dockerfile, rebuild the image. Keep the build tag and `docker_image` value identical.
-
-**Step 12.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`) at a time (`-n 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
+**Step 12.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -326,11 +308,10 @@ harbor run \
     --job-name "$JOB_NAME" \
     -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
     -a oracle \
-    -k 1 \
-    -n 1
+    -k 1 
 ```
 
-**Step 13.** Validate the task by running the built-in `nop` agent for one trial at a time. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
+**Step 13.** Validate the task by running the built-in `nop` agent for one trial. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -341,15 +322,16 @@ harbor run \
     --job-name "$JOB_NAME" \
     -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
     -a nop \
-    -k 1 \
-    -n 1
+    -k 1
 ```
 
 ### Establish a Baseline for the Task
 
-**Step 14.** Run 10 trials, one at a time, to evaluate how well Codex is able to complete the task with no agent skills. Use the same benchmark, harness, and model version so we can compare the skill versions fairly.
+**Step 14.** Run 10 trials, one at a time (using `-n 1`), to evaluate how well Codex is able to complete the task with no agent skills. Use the same benchmark, harness, and model version so we can compare the skill versions fairly.
 
-Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"` tells Harbor to use that copy instead of installing Codex during each trial. `HARNESS_VERSION` records the image's Codex version in the job name; the Dockerfile pins the actual version.
+Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"` tells Harbor to use that copy instead of installing Codex during each trial. `HARNESS_VERSION` records the image's Codex version in the job name. The Dockerfile pins the actual version.
+
+If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. 
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -371,13 +353,7 @@ harbor run \
     -n 1
 ```
 
-If you want to see the raw traces generated thus far, look at the file called `codex.txt` under a directory similar to `jobs/<job-name>/runs-as-root__<trial-id>/agent/`. Alternatively, run the command below and open the link it produces to use the UI provided by Harbor. Results stay in `jobs/`. Use the task name in each trial directory to inspect results per scenario.
-
-```bash
-harbor view ./jobs
-```
-
-### Evaluate the Skill
+### Create the Skill
 
 **Step 15.** Create the first version of the Dockerfiles skill with the [Skills CLI](https://github.com/vercel-labs/skills). First create the version directory.
 
@@ -403,7 +379,7 @@ Return to the `recipes/recipe-32` directory.
 cd ../..
 ```
 
-Replace the text in `skills/0.1.0/dockerfiles/SKILL.md` with the text below.
+Replace the text in `skills/0.1.0/dockerfiles/SKILL.md` with the text below. The `SKILL.md` you're adding is deliberately vague and potentially unhelpful. It was written this way to create room for improvement and allow you, the reader, to exercise the purpose of this recipe. You wouldn't learn anything if the skill was written perfectly. 
 
 ```markdown
 ---
@@ -422,7 +398,9 @@ metadata:
 * If the Dockerfile does not follow the guidance in the [Creating Dockerfiles](#creating-dockerfiles) section, flag what is wrong and propose the changes required to make it acceptable
 ```
 
-Run the initial `0.1.0` skill against the benchmark now. This gives you a result to compare with the no-skill baseline from Step 13. Keep the benchmark, task, harness, model, and trial count the same.
+### Run the Job
+
+**Step 16.** Run the job. This will give you a result to compare with the baseline. Keep the benchmark, task, harness, model, and trial count the same.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -446,15 +424,23 @@ harbor run \
     --skill "./skills/${SKILL_SET_VERSION}"
 ```
 
-### Compare Skill Versions
+### Compare Results
 
-**Step 16.** Review the no-skill and `0.1.0` results. To test improved review guidance, copy the current skill to `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. For each later change, copy the previous version to a new version before editing it.
+**Step 17.** Start Harbor's built-in UI and compare the results for the job that uses version `0.1.0` of the skill against the baseline. Results stay in `jobs/`. So if you wanted to do this manually, you could look at each directory under `jobs/`.
+
+```bash
+harbor view ./jobs
+```
+
+### Create a New Skill Version
+
+Say you have a hypothesis on what would improve the agent's performance and you wanted to test your theory. Assuming its related to the skill, the first thing you would do is copy the current version of the skill to a folder called `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. 
 
 ```bash
 cp -r skills/0.1.0 skills/0.2.0
 ```
 
-Run `0.2.0` against the same benchmark and compare its results with the no-skill baseline and `0.1.0` run. Set `SKILL_SET_VERSION` to the version you want to evaluate.
+Then, you run version `0.2.0` of the skill against the same benchmark and compare its results with the baseline and `0.1.0` job. 
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -482,9 +468,9 @@ harbor run \
 
 Benchmarks can grow beyond their original scope. For example, while the task of reviewing a Dockerfile to determine if it runs as root is valuable, other tasks are just as important to container security. If you reach this point, that may indicate it's time for a new benchmark version.
 
-**Step 17.** When you expand the benchmark or change how a task is evaluated, create a new version by copying the current benchmark directory. Add a task directory for each new scenario, or update the copied task when changing an existing scenario. This keeps the earlier version available for comparison. Use a minor version for added tasks, a major version for changes to task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun the no-skill baseline and the skill versions you want to compare against the new benchmark version, updating the task path and job names.
+When you expand the benchmark or change how a task is evaluated, create a new version by copying the current benchmark directory. Add a task directory for each new scenario, or update the copied task when changing an existing scenario. This keeps the earlier version available for comparison. Use a minor version for added tasks, a major version for changes to task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun the no-skill baseline and the skill versions you want to compare against the new benchmark version, updating the task path and job names.
 
-For example, suppose you want to add a new task to your benchmark. First, copy version `0.1.0` and make version `0.2.0`. Then, add the task to `0.2.0`.
+For example, suppose you want to add a new task to your benchmark. First, copy version `0.1.0` of the benchmark and make version `0.2.0`. Then, add the new task to `0.2.0`.
 
 ```bash
 BENCHMARK=dockerfile-review
