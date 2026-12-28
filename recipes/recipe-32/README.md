@@ -356,7 +356,7 @@ harbor run \
 
 Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"` tells Harbor to use that copy instead of installing Codex during each trial. `HARNESS_VERSION` records the image's Codex version in the job name. The Dockerfile pins the actual version.
 
-If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. Also, when I ran the baseline, GPT 6 Luna achieved a mean score of .2 (it successfully completed the task 2 out of 10 times). 
+If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. Also, when I ran the baseline, GPT 6 Luna achieved a mean score of .6 (it successfully completed the task 6 out of 10 times). 
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -451,7 +451,7 @@ harbor run \
 
 ### Compare Results
 
-**Step 17.** Start Harbor's built-in UI and compare the results for the job that uses version `0.1.0` of the skill against the baseline. Results stay in `jobs/`. So if you wanted to do this manually, you could look at each directory under `jobs/`.
+**Step 17.** Start Harbor's built-in UI and compare the results for the job that uses version `0.1.0` of the skill against the baseline. Results stay in `jobs/`. So if you wanted to do this manually, you could look at each directory under `jobs/`. When I ran the job that uses the skill, Codex with GPT 6 Luna actually did worse. It got a mean score of .2 (it successfully completed the task 2 out of 10 times).
 
 ```bash
 harbor view ./jobs
