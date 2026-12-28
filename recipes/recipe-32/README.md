@@ -46,10 +46,10 @@ flowchart TD
 
 ### Benchmarks
 
-A benchmark is a collection of tasks used to evaluate an agent's performance. In this recipe, we focus on one benchmark that consists of one task: determining if a Dockerfile runs as root. In practice, our benchmark would cover reviewing a variety of Dockerfiles (which means there would be multiple folders under `benchmarks/dockerfile-review/0.1.0/`, not just `runs-as-root`). 
+A benchmark is a collection of tasks used to evaluate an agent's performance. In this recipe, we focus on one benchmark that consists of one task: determining if a Dockerfile runs as root. In practice, our benchmark would cover reviewing a variety of Dockerfiles (which means there would be multiple folders under `benchmarks/review-dockerfiles/0.1.0/`, not just `runs-as-root`). 
 
 ```text
-benchmarks/dockerfile-review/0.1.0/
+benchmarks/review-dockerfiles/0.1.0/
 └── runs-as-root/
 ```
 
@@ -66,7 +66,7 @@ When `tests/test.sh` runs, it invokes `tests/test_outputs.py` to verify that the
 `environment/Dockerfile` builds the container where the agent will attempt to execute the instructions it will be given. In this recipe, `environment/Dockerfile` copies `environment/target/Dockerfile` into its container image so the agent is able to see and review it. If the task involved doing something else, this second Dockerfile would not be copied. But, if you wanted to evaluate other tasks (ex: building a frontend that implements a specific Material UI theme provider), `environment` is the folder that would need to include the data, files, and/or links required to complete that task.
 
 ```text
-benchmarks/dockerfile-review/0.1.0/runs-as-root/
+benchmarks/review-dockerfiles/0.1.0/runs-as-root/
 ├── instruction.md
 ├── task.toml
 ├── environment/
@@ -99,21 +99,21 @@ To keep folders and files organized, we use underscores to separate the benchmar
 This is an example.
 
 ```text
-dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills
+review-dockerfiles_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills
 ```
 
 ### Putting it all together
 
 The pieces above form the evaluation from the inside out: each task provides an instruction, an environment for the agent to work in, and a verifier that scores its result. The benchmark version groups those tasks into a fixed set of scenarios. A trial is one attempt by an agent on one of those tasks, and Harbor records trials from a run in a job.
 
-Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. We’ll first check the verifier with Harbor’s `oracle` agent, which runs the reference solution, and its `nop` agent, which leaves the task untouched. Then we’ll run Codex without a skill, followed by the initial skill in `skills/0.1.0/dockerfiles/SKILL.md`. After reviewing those results, we’ll create and run an improved `0.2.0` skill. We’ll keep the benchmark, task, harness, and model fixed across the Codex runs so the skill version is the only changed factor.
+Here, `review-dockerfiles/0.1.0` is the benchmark version and `runs-as-root` is its first task. We’ll first check the verifier with Harbor’s `oracle` agent, which runs the reference solution, and its `nop` agent, which leaves the task untouched. Then we’ll run Codex without a skill, followed by the initial skill in `skills/0.1.0/dockerfiles/SKILL.md`. After reviewing those results, we’ll create and run an improved `0.2.0` skill. We’ll keep the benchmark, task, harness, and model fixed across the Codex runs so the skill version is the only changed factor.
 
 After completing the recipe and rerunning the jobs, the directory structure will look like below.
 
 ```text
 .
 ├── benchmarks/
-│   └── dockerfile-review/
+│   └── review-dockerfiles/
 │       └── 0.1.0/
 │           └── runs-as-root/
 │               ├── instruction.md
@@ -131,11 +131,11 @@ After completing the recipe and rerunning the jobs, the directory structure will
 │   └── 0.2.0/
 │       └── dockerfiles/SKILL.md
 └── jobs/
-    ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills/
-    ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.1.0/
-    ├── dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.2.0/
-    ├── dockerfile-review_0.1.0_nop/
-    └── dockerfile-review_0.1.0_oracle/
+    ├── review-dockerfiles_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills/
+    ├── review-dockerfiles_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.1.0/
+    ├── review-dockerfiles_0.1.0_codex-0.180.0_openai-gpt-6-luna_skills-0.2.0/
+    ├── review-dockerfiles_0.1.0_nop/
+    └── review-dockerfiles_0.1.0_oracle/
 ```
 
 ## Recipe
@@ -162,19 +162,19 @@ Harbor names each task in `org/name` format. Use `--tasks-dir` to place it under
 
 ```bash
 harbor task init deathlabs/runs-as-root \
-    --tasks-dir benchmarks/dockerfile-review/0.1.0 \
+    --tasks-dir benchmarks/review-dockerfiles/0.1.0 \
     --verifier-mode shared
 ```
 
 You should get output similar to below.
 
 ```text
-✓ Task initialized in benchmarks/dockerfile-review/0.1.0/runs-as-root
+✓ Task initialized in benchmarks/review-dockerfiles/0.1.0/runs-as-root
 Next steps:
-- Add your instruction to: benchmarks/dockerfile-review/0.1.0/runs-as-root/instruction.md
-- Define the environment by implementing the Dockerfile: benchmarks/dockerfile-review/0.1.0/runs-as-root/environment/Dockerfile
-- Use the test script to generate a reward: benchmarks/dockerfile-review/0.1.0/runs-as-root/tests/test.sh
-- Fill out the solution: benchmarks/dockerfile-review/0.1.0/runs-as-root/solution/solve.sh
+- Add your instruction to: benchmarks/review-dockerfiles/0.1.0/runs-as-root/instruction.md
+- Define the environment by implementing the Dockerfile: benchmarks/review-dockerfiles/0.1.0/runs-as-root/environment/Dockerfile
+- Use the test script to generate a reward: benchmarks/review-dockerfiles/0.1.0/runs-as-root/tests/test.sh
+- Fill out the solution: benchmarks/review-dockerfiles/0.1.0/runs-as-root/solution/solve.sh
 ```
 
 **Step 4.** Open `instruction.md` in the `runs-as-root` directory and add the text below to it. The instruction tells the agent to review `/app/Dockerfile` and save its findings to `/app/findings.txt`, one ID per line. If you're in the process of adding a second task to the benchmark this text would be different and align with that task.
@@ -262,7 +262,7 @@ printf '%s\n' 'runs-as-root' > /app/findings.txt
 **Step 8.** Make the `solve.sh` executable. 
 
 ```bash
-chmod +x benchmarks/dockerfile-review/0.1.0/runs-as-root/solution/solve.sh
+chmod +x benchmarks/review-dockerfiles/0.1.0/runs-as-root/solution/solve.sh
 ```
 
 **Step 9.** Open `test_outputs.py` in the `runs-as-root/tests` directory and replace its contents with the code below. The default `test.sh` runs this file with pytest. It does not need to be executable.
@@ -305,14 +305,14 @@ def test_expected_findings_are_reported() -> None:
 **Step 10.** Append the setting below to the existing `[environment]` section of `runs-as-root/task.toml`. It identifies the container image tag that represents the task environment. If you change the task or environment, increment the tag (e.g., to `0.2.0`) and update the `docker_image` value accordingly.
 
 ```toml
-docker_image = "harbor-env-dockerfile-review:0.1.0"
+docker_image = "harbor-env-review-dockerfiles:0.1.0"
 ```
 
 **Step 11.** Build the container image that represents the task environment. Harbor will use this prebuilt image for each trial instead of running a Docker build during environment startup.
 
 ```bash
-IMAGE=harbor-env-dockerfile-review:0.1.0
-TASK_DIR=benchmarks/dockerfile-review/0.1.0/runs-as-root
+IMAGE=harbor-env-review-dockerfiles:0.1.0
+TASK_DIR=benchmarks/review-dockerfiles/0.1.0/runs-as-root
 
 docker build \
   -f "${TASK_DIR}/environment/Dockerfile" \
@@ -325,7 +325,7 @@ docker build \
 **Step 12.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 BENCHMARK_VERSION=0.1.0
 JOB_NAME="${BENCHMARK}_${BENCHMARK_VERSION}_oracle"
 
@@ -339,7 +339,7 @@ harbor run \
 **Step 13.** Validate the task by running the built-in `nop` agent for one trial. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 BENCHMARK_VERSION=0.1.0
 JOB_NAME="${BENCHMARK}_${BENCHMARK_VERSION}_nop"
 
@@ -359,7 +359,7 @@ Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"`
 If you wanted to run some of these trials in parallel, increment the value used for `-n` (e.g., use 3 if you want to run 3 trials in parallel). Make sure your compute environment can handle this first though. When writing and testing this recipe on my machine, 10 trials (one at a time) took about four to five minutes. My machine has 16 CPU cores and 16 GBs of RAM. Also, when I ran the baseline, GPT 6 Luna achieved a mean score of .6 (it successfully completed the task 6 out of 10 times). 
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 BENCHMARK_VERSION=0.1.0
 HARNESS=codex
 HARNESS_VERSION=0.180.0
@@ -428,7 +428,7 @@ metadata:
 **Step 16.** Run the job. This will give you a result to compare with the baseline. Keep the benchmark, task, harness, model, and trial count the same.
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 BENCHMARK_VERSION=0.1.0
 HARNESS=codex
 HARNESS_VERSION=0.180.0
@@ -468,7 +468,7 @@ cp -r skills/0.1.0 skills/0.2.0
 Then, you run version `0.2.0` of the skill against the same benchmark and compare its results with the baseline and `0.1.0` job. 
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 BENCHMARK_VERSION=0.1.0
 HARNESS=codex
 HARNESS_VERSION=0.180.0
@@ -498,7 +498,7 @@ When you expand the benchmark or change how a task is evaluated, create a new ve
 For example, suppose you want to add a new task to your benchmark. First, copy version `0.1.0` of the benchmark and make version `0.2.0`. Then, add the new task to `0.2.0`.
 
 ```bash
-BENCHMARK=dockerfile-review
+BENCHMARK=review-dockerfiles
 CURRENT_BENCHMARK_VERSION=0.1.0
 NEW_BENCHMARK_VERSION=0.2.0
 
