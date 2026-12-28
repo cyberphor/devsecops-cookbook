@@ -55,9 +55,9 @@ benchmarks/dockerfile-review/0.1.0/
 
 ### Tasks
 
-A task consists of an instruction, an environment, and a verifier. As mentioned, the task we're going to research in this recipe involves telling an agent to review a Dockerfile and report whether or not it runs as root. This recipe also includes a solution in `solution/solve.sh`, which the built-in `oracle` agent runs.
+A task consists of an instruction, an environment, and a verifier. As mentioned, the task we're going to research in this recipe involves telling an agent to review a Dockerfile and report whether or not it runs as root. 
 
-Harbor has two built-in agents: `oracle` and `nop`. The `nop` agent does nothing.
+Harbor has two built-in agents: `oracle` and `nop`. The `oracle` agent runs `solution/solve.sh`. The `nop` agent does nothing. The purpose of `nop` is to make sure "doing nothing" does not produce the same score as an agent that generates the correct answer (i.e., produces the same result as `solution/solve.sh`). 
 
 When `tests/test.sh` is ran it invokes `tests/test_outputs.py` to verify the agent executed its instructions correctly. If the agent passes the test, it earns a reward of 1. If it fails, it earns a reward of 0. Each task has its own solution and verifier scripts.
 
@@ -80,7 +80,7 @@ benchmarks/dockerfile-review/0.1.0/runs-as-root/
 
 ### Skills
 
-A skill is folder that contains a Markdown file with instructions that explain how an agent should complete a task. They sometimes also include scripts, reference materials, and templates. In this recipe, we try using no skills at first and then introduce a skill later. Again, the goal is to see what can be changed to improve an agent's performance in executing one or more tasks according to a specific benchmark. 
+A skill is folder that contains a Markdown file with instructions that explain how an agent should complete a task. They sometimes also include scripts, reference materials, and templates. In this recipe, we try using no skills at first and then introduce a skill later. Again, the goal is to see what can be changed to improve an agent's performance in executing one or more tasks according to a specific benchmark. Skills may or may not help in this endeavor.
 
 ```text
 skills/0.1.0/dockerfiles/SKILL.md
@@ -88,13 +88,15 @@ skills/0.1.0/dockerfiles/SKILL.md
 
 ### Trials
 
-A trial is when an agent attempts to execute the instructions it was given. In this recipe, our control group in every trial is the agent, model, instruction, environment, and verifier. The experimental group is represented by the skills used. Our baseline trial is running the agent against the task without any skills. Use underscores to separate the benchmark, version, harness, model, and run variant in each Codex job name.
+A trial is when an agent attempts to execute the instructions it was given. In every trial of this recipe, our control group the agent, model, instruction, environment, and verifier. The experimental group is represented by the skills used. Our baseline trial is running the agent against the task without any skills. 
+
+To keep folders and files organized, we use underscores to separate the benchmark, version, harness, model, and run variant in each job name.
 
 ```text
 <benchmark>_<benchmark-version>_<harness>-<harness-version>_<model-provider>-<model>_<variant>
 ```
 
-For example:
+This is an example.
 
 ```text
 dockerfile-review_0.1.0_codex-0.180.0_openai-gpt-6-luna_no-skills
@@ -106,10 +108,10 @@ The pieces above form the evaluation from the inside out: each task provides an 
 
 Here, `dockerfile-review/0.1.0` is the benchmark version and `runs-as-root` is its first task. The skill in `skills/0.1.0/dockerfiles/SKILL.md` is the baseline. The Codex jobs compare the same benchmark and task with and without the skill in `0.2.0`. Keep the benchmark, task, harness, and model fixed so the skill is the only changed factor. Harbor's built-in `oracle` agent runs the reference solution, while its `nop` agent leaves the task untouched. These jobs check the verifier's positive and negative results.
 
-After completing the recipe and rerunning the jobs, the directory structure will look like this:
+After completing the recipe and rerunning the jobs, the directory structure will look like below.
 
 ```text
-recipe-32/
+.
 ├── benchmarks/
 │   └── dockerfile-review/
 │       └── 0.1.0/
@@ -274,7 +276,7 @@ if __name__ == "__main__":
 
 ### Validate the Task
 
-**Step 11.** Validate the task by running the built-in Oracle agent for one trial (`-k 1`) at a time (`-n 1`). The Oracle agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
+**Step 11.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`) at a time (`-n 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -289,7 +291,7 @@ harbor run \
     -n 1
 ```
 
-**Step 12.** Validate the task by running the built-in NOP agent for one trial at a time. The NOP agent should earn a reward of 0 because it does nothing before the verifier is invoked.
+**Step 12.** Validate the task by running the built-in `nop` agent for one trial at a time. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
