@@ -55,11 +55,11 @@ benchmarks/dockerfile-review/0.1.0/
 
 ### Tasks
 
-A task consists of an instruction, an environment, and a verifier. As mentioned, the task we're going to research in this recipe involves telling an agent to review a Dockerfile and report whether or not it runs as root. 
+A task consists of an instruction, an environment, and a verifier. In this recipe, the agent reviews a Dockerfile and reports whether it runs as root.
 
 Harbor has two built-in agents: `oracle` and `nop`. The `oracle` agent runs `solution/solve.sh`. The `nop` agent does nothing. The purpose of `nop` is to make sure "doing nothing" does not produce the same score as an agent that generates the correct answer (i.e., produces the same result as `solution/solve.sh`). 
 
-When `tests/test.sh` is ran it invokes `tests/test_outputs.py` to verify the agent executed its instructions correctly. If the agent passes the test, it earns a reward of 1. If it fails, it earns a reward of 0. Each task has its own solution and verifier scripts.
+When `tests/test.sh` runs, it invokes `tests/test_outputs.py` to verify that the agent followed its instructions. If the agent passes the test, it earns a reward of 1. If it fails, it earns a reward of 0. Each task has its own solution and verifier scripts.
 
 `instruction.md` tells the agent what to do and how to report. It is essentially a prompt file. 
 
@@ -80,7 +80,7 @@ benchmarks/dockerfile-review/0.1.0/runs-as-root/
 
 ### Skills
 
-A skill is folder that contains a Markdown file with instructions that explain how an agent should complete a task. They sometimes also include scripts, reference materials, and templates. In this recipe, we try using no skills at first and then introduce a skill later. Again, the goal is to see what can be changed to improve an agent's performance in executing one or more tasks according to a specific benchmark. Skills may or may not help in this endeavor.
+A skill is a folder that contains a Markdown file with instructions for completing a task. It may also include scripts, reference materials, and templates. In this recipe, we first run the task without skills and then add a skill. The goal is to see whether the skill improves the agent's performance on the benchmark.
 
 ```text
 skills/0.1.0/dockerfiles/SKILL.md
@@ -204,15 +204,26 @@ FROM ubuntu:24.04
 CMD ["sleep", "infinity"]
 ```
 
-**Step 6.** Open `runs-as-root/environment/Dockerfile` and replace its contents with the instructions below. This Dockerfile builds the task environment, installs Python for the verifier, and copies `target/Dockerfile` to `/app/Dockerfile`.
+**Step 6.** Open `runs-as-root/environment/Dockerfile` and replace its contents with the instructions below. It installs Codex and its code-mode host for the agent, Python for the verifier, and copies `target/Dockerfile` to `/app/Dockerfile`.
 
 ```dockerfile
+FROM debian:trixie-slim AS codex
+ADD --checksum=sha256:237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571 \
+    https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz /tmp/codex.tgz
+RUN tar -xzf /tmp/codex.tgz -C /usr/local/bin --strip-components=4 \
+      package/vendor/x86_64-unknown-linux-musl/bin/codex \
+      package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host \
+      package/vendor/x86_64-unknown-linux-musl/codex-path/rg
+
 FROM ubuntu:24.04
-RUN apt-get update &&\
-    apt-get install -y python3 &&\
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3 ca-certificates && \
     rm -rf /var/lib/apt/lists/*
+COPY --from=codex /usr/local/bin/ /usr/local/bin/
 WORKDIR /app
 COPY target/Dockerfile /app/Dockerfile
+RUN codex --version && test -x /usr/local/bin/codex-code-mode-host && \
+    rg --version && python3 -I -c 'import json'
 ```
 
 **Step 7.** Open `solve.sh` in the `runs-as-root/solution` directory and replace its contents with the code below. Again, this file generates the answer key the verifier uses to evaluate the agent's output against. 
@@ -277,7 +288,34 @@ if __name__ == "__main__":
 
 ### Validate the Task
 
-**Step 11.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`) at a time (`-n 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
+**Step 11.** Set `docker_image` in the existing `[environment]` section of `runs-as-root/task.toml` to the image reference you will build. Keep the other environment settings in that section.
+
+```toml
+docker_image = "harbor-env-dockerfile-review:0.1.0"
+```
+
+Build the task image using the Dockerfile. Harbor will use this prebuilt image for each trial instead of running a Docker build during environment startup.
+
+```bash
+IMAGE=harbor-env-dockerfile-review:0.1.0
+TASK_DIR=benchmarks/dockerfile-review/0.1.0/runs-as-root
+
+docker build \
+  -f "${TASK_DIR}/environment/Dockerfile" \
+  -t "$IMAGE" \
+  "${TASK_DIR}/environment/"
+```
+
+Check that the image contains the expected tools.
+
+```bash
+docker run --rm --network none "$IMAGE" sh -lc \
+  'codex --version && test -x /usr/local/bin/codex-code-mode-host && rg --version && python3 --version'
+```
+
+If you change the task environment or its Dockerfile, rebuild the image. Keep the build tag and `docker_image` value identical.
+
+**Step 12.** Validate the task by running the built-in `oracle` agent for one trial (`-k 1`) at a time (`-n 1`). The `oracle` agent should earn a reward of 1 because it runs the solution script before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -292,7 +330,7 @@ harbor run \
     -n 1
 ```
 
-**Step 12.** Validate the task by running the built-in `nop` agent for one trial at a time. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
+**Step 13.** Validate the task by running the built-in `nop` agent for one trial at a time. The `nop` agent should earn a reward of 0 because it does nothing before the verifier is invoked.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -309,7 +347,9 @@ harbor run \
 
 ### Establish a Baseline for the Task
 
-**Step 13.** Run 10 trials, one at a time, to evaluate how well Codex is able to complete the task with no agent skills. Use the same benchmark, harness, and model version so we can compare the skill versions fairly.
+**Step 14.** Run 10 trials, one at a time, to evaluate how well Codex is able to complete the task with no agent skills. Use the same benchmark, harness, and model version so we can compare the skill versions fairly.
+
+Codex 0.180.0 is included in the prebuilt task image. `--ak "skip_install=true"` tells Harbor to use that copy instead of installing Codex during each trial. `HARNESS_VERSION` records the image's Codex version in the job name; the Dockerfile pins the actual version.
 
 ```bash
 BENCHMARK=dockerfile-review
@@ -325,7 +365,7 @@ harbor run \
     --job-name "$JOB_NAME" \
     -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
     -a "$HARNESS" \
-    --ak "version=${HARNESS_VERSION}" \
+    --ak "skip_install=true" \
     -m "${MODEL_PROVIDER}/${MODEL}" \
     -k "$TRIAL_COUNT" \
     -n 1
@@ -339,7 +379,7 @@ harbor view ./jobs
 
 ### Evaluate the Skill
 
-**Step 14.** Create the first version of the Dockerfiles skill with the [Skills CLI](https://github.com/vercel-labs/skills). First create the version directory.
+**Step 15.** Create the first version of the Dockerfiles skill with the [Skills CLI](https://github.com/vercel-labs/skills). First create the version directory.
 
 ```bash
 mkdir -p skills/0.1.0
@@ -399,7 +439,7 @@ harbor run \
     --job-name "$JOB_NAME" \
     -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
     -a "$HARNESS" \
-    --ak "version=${HARNESS_VERSION}" \
+    --ak "skip_install=true" \
     -m "${MODEL_PROVIDER}/${MODEL}" \
     -k "$TRIAL_COUNT" \
     -n 1 \
@@ -408,7 +448,7 @@ harbor run \
 
 ### Compare Skill Versions
 
-**Step 15.** Review the no-skill and `0.1.0` results. To test improved review guidance, copy the current skill to `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. For each later change, copy the previous version to a new version before editing it.
+**Step 16.** Review the no-skill and `0.1.0` results. To test improved review guidance, copy the current skill to `0.2.0` and edit `skills/0.2.0/dockerfiles/SKILL.md`. For each later change, copy the previous version to a new version before editing it.
 
 ```bash
 cp -r skills/0.1.0 skills/0.2.0
@@ -431,7 +471,7 @@ harbor run \
     --job-name "$JOB_NAME" \
     -p "benchmarks/${BENCHMARK}/${BENCHMARK_VERSION}" \
     -a "$HARNESS" \
-    --ak "version=${HARNESS_VERSION}" \
+    --ak "skip_install=true" \
     -m "${MODEL_PROVIDER}/${MODEL}" \
     -k "$TRIAL_COUNT" \
     -n 1 \
@@ -442,7 +482,7 @@ harbor run \
 
 Benchmarks can grow beyond their original scope. For example, while the task of reviewing a Dockerfile to determine if it runs as root is valuable, other tasks are just as important to container security. If you reach this point, that may indicate it's time for a new benchmark version.
 
-**Step 16.** When you expand the benchmark or change how a task is evaluated, create a new version by copying the current benchmark directory. Add a task directory for each new scenario, or update the copied task when changing an existing scenario. This keeps the earlier version available for comparison. Use a minor version for added tasks, a major version for changes to task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun the no-skill baseline and the skill versions you want to compare against the new benchmark version, updating the task path and job names.
+**Step 17.** When you expand the benchmark or change how a task is evaluated, create a new version by copying the current benchmark directory. Add a task directory for each new scenario, or update the copied task when changing an existing scenario. This keeps the earlier version available for comparison. Use a minor version for added tasks, a major version for changes to task behavior or scoring, and a patch version for documentation changes that do not affect evaluation. Rerun the no-skill baseline and the skill versions you want to compare against the new benchmark version, updating the task path and job names.
 
 For example, suppose you want to add a new task to your benchmark. First, copy version `0.1.0` and make version `0.2.0`. Then, add the task to `0.2.0`.
 
